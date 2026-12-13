@@ -2,7 +2,7 @@
 
 The seam here mirrors the ecosystem repo's `agents.py`: a tiny `BaseAgent`
 class that the training loop can call for `act()`, `observe()`, `update()`.
-Learning-based agents (added in a follow-up commit) subclass this and
+Learning-based agents subclass this and
 override those three methods.
 
 `PeriodicGaitAgent` is a hand-tuned open-loop gait: four sinusoids phase-
@@ -50,7 +50,7 @@ class PeriodicGaitConfig:
     hip_amp: float = 0.9             # fraction of actuator cap
     knee_amp: float = 0.9
     phase_shift: float = np.pi       # left/right anti-phase
-    dt: float = 0.01                 # sim timestep (should match env.cfg.dt)
+    dt: float = 0.02                 # dt * substeps
 
 
 class PeriodicGaitAgent(BaseAgent):
@@ -74,7 +74,7 @@ class PeriodicGaitAgent(BaseAgent):
     def act(self, obs: np.ndarray, rng: np.random.Generator) -> np.ndarray:
         B = obs.shape[0]
         phase = self._phase()
-        # Normalized torques in [-amp, +amp]. The env scales by torque_cap.
+        # Normalized torques in [-amp, +amp]. The driver scales by torque_cap.
         hipL = self.cfg.hip_amp * np.sin(phase)
         kneeL = self.cfg.knee_amp * np.sin(phase + np.pi / 2)
         hipR = self.cfg.hip_amp * np.sin(phase + self.cfg.phase_shift)
@@ -96,3 +96,77 @@ class PeriodicGaitAgent(BaseAgent):
 def scale_normalized_torques(norm: np.ndarray, body) -> np.ndarray:
     """Convenience: map [-1, 1] actions to physical torques using body caps."""
     return (norm * body.torque_cap).astype(np.float32)
+
+
+class REINFORCEAgent(BaseAgent):
+    """Linear Gaussian with a fixed tanh transform and truncated reward-to-go."""
+    name = "reinforce"
+
+    def __init__(self, deterministic=False):
+        from .observations import OBS_DIM
+        self.weights = np.zeros((OBS_DIM, 2 * N_JOINTS))
+        self.weights[-1, N_JOINTS:] = -2.5  # constant direction acts as bias
+        self.baseline = 0.
+        self.deterministic = deterministic
+        self.buffer = []
+        self.reset()
+
+    def reset(self):
+        self.active = None
+
+    def act(self, obs, rng):
+        x = obs.copy()
+        x[:, [5, 7]] += np.pi / 2
+        x[:, 2] /= 10
+        x[:, 9:13] /= 20
+        mu, raw = np.split(x @ self.weights, 2, axis=1)
+        if self.deterministic:
+            return np.tanh(mu)
+        sigma = np.exp(raw.clip(-4, 0))
+        noise = rng.standard_normal(mu.shape)
+        # Score at fixed sampled action. The squash Jacobian is independent
+        # of the parameters, so its log derivative vanishes.
+        scale_score = (noise**2 - 1) * ((raw > -4) & (raw < 0))
+        self.sample = x, np.hstack((noise / sigma, scale_score))
+        return np.tanh(mu + noise * sigma)
+
+    def observe(self, obs, actions, rewards, dones):
+        if self.deterministic:
+            return
+        if self.active is None:
+            self.active = np.ones_like(dones)
+        self.buffer.append((*self.sample, rewards, self.active, dones))
+        self.active = ~dones
+
+    def update(self):
+        grad = np.zeros_like(self.weights)
+        total = count = future = 0
+        for x, score, reward, active, done in reversed(self.buffer):
+            future = reward + .99 * future * ~done
+            advantage = (future - self.baseline) * active
+            grad += x.T @ (score * advantage[:, None])
+            total += future[active].sum()
+            count += active.sum()
+        if count:
+            self.baseline = .9 * self.baseline + .1 * total / count
+            grad /= count
+            self.weights += .015 * grad / max(1., np.linalg.norm(grad))
+        self.buffer.clear()
+
+
+def save_agent(agent, path):
+    from dataclasses import asdict
+    state = (asdict(agent.cfg) if agent.name == "periodic" else
+             dict(weights=agent.weights, baseline=agent.baseline))
+    np.savez(path, policy=agent.name, **state)
+
+
+def load_agent(path):
+    with np.load(path) as data:
+        if data["policy"].item() == "periodic":
+            return PeriodicGaitAgent(PeriodicGaitConfig(**{
+                k: data[k].item() for k in data.files if k != "policy"}))
+        agent = REINFORCEAgent(deterministic=True)
+        agent.weights[:] = data["weights"]
+        agent.baseline = data["baseline"].item()
+        return agent
