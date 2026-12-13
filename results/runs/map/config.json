@@ -1,0 +1,8 @@
+{
+  "run_id": "map",
+  "generations": 25,
+  "population": 24,
+  "starts": 6,
+  "seed": 7,
+  "algorithm": "map"
+}

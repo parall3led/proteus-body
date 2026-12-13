@@ -1,0 +1,8 @@
+{
+  "run_id": "cem2",
+  "generations": 25,
+  "population": 24,
+  "starts": 6,
+  "seed": 7,
+  "algorithm": "cem"
+}

@@ -1,0 +1,9 @@
+{
+  "run_id": "upright",
+  "generations": 20,
+  "population": 16,
+  "starts": 4,
+  "seed": 7,
+  "algorithm": "map",
+  "upright": true
+}

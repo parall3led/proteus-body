@@ -8,22 +8,79 @@ and move sideways. The original 16 policy inputs retain pitch, vertical
 motion, joint state and contacts, so roll, yaw and lateral motion remain
 hidden. Existing checkpoints load, but their performance can change.
 
-![3D MuJoCo rollout with the original feedback controller](results/runs/mujoco/demo/replay.gif)
+[![MuJoCo studio preview](results/runs/upright/studio.png)](results/runs/upright/studio.webp)
+
+[Watch the MAP-Elites trial at one-third speed](results/runs/upright/studio.webp)
 
 ## Quick start
 
 ```sh
 python -m pip install -r requirements.txt
 export PYTHONPATH=src
-python -m proteus_body.demo --run-id mujoco
-python -m proteus_body.gui --run-id mujoco
+python -m proteus_body.studio --live
+python -m proteus_body.studio --run-id upright
+python -m proteus_body.gui --run-id map
 ```
 
-The demo writes a GIF and XYZ trajectories to `results/runs/mujoco/demo/`.
-Drag in the interactive view to rotate the camera. Each batch row has a
-separate MuJoCo model and state. Reset rebuilds geometry from morphology.
-Gravity, friction, actuator strength and torso payload can change during
-a rollout. MuJoCo derives inertia from capsule geometry.
+The interactive MuJoCo viewer loops nominal trials at half speed. Drag to orbit
+and scroll to zoom. On macOS use mjpython for the live viewer. The second
+command exports a PNG and animated WebP under the run directory. For a
+headless GPU or Mesa installation set `MUJOCO_GL=egl` before export.
+The studio follows each nominal link's 3D transform. Decorative shells and
+motor covers are visual only. The Matplotlib tuner retains physics sliders.
+
+Each batch row has a separate MuJoCo model and state. Reset rebuilds geometry
+from morphology. Gravity, friction, strength and payload can change mid-trial.
+
+## Experimental policy search
+
+The controllers share feedback weights across legs and use a 1.7 Hz clock
+with opposite phases. Each generation compares candidates on matched poses.
+CEM fits a diagonal Gaussian to the top fifth. MAP-Elites stores the best
+observed return in each 10 cm travel by 10% survival cell and mutates pairs
+of archived policies with Iso+Line variation. Archive scores depend on the
+generation's starting poses. Checkpoint selection uses 32 fixed validation
+starts, separate from the benchmark.
+
+Both searches charge 0.08 per command lost to early termination. The
+`--upright` variant also rewards torso height and alignment with world Z
+and doubles the forward reward in the second half. These training bonuses
+are excluded from evaluation. Training budgets, initial gains and objectives
+vary across runs, so these results compare checkpoints from one training
+seed, without isolating the effect of algorithm choice.
+
+```sh
+export PYTHONPATH=src
+python -m proteus_body.train --run-id baseline-new --steps 1440 --batch 64
+python -m proteus_body.search --algorithm cem --run-id cem-new --generations 25
+python -m proteus_body.search --algorithm map --run-id map-new --generations 25
+python -m proteus_body.search --algorithm map --upright --run-id upright-new --generations 20 --population 16 --starts 4
+python -m proteus_body.benchmark rlbase cem2 map upright
+python -m proteus_body.gui --run-id upright
+```
+
+The benchmark command above uses the checked-in checkpoints. Replace the
+four run IDs to score newly trained controllers.
+
+### What improved?
+
+[Benchmark data](results/runs/upright/benchmark.json) covers 128 matched
+nominal starts per controller, seed 73921. The long trial lasts 2.88 s.
+The loaded variant adds 40% torso mass at 0.72 s.
+
+| Controller | Falls at 1.44 s | Falls at 2.88 s | Loaded falls at 2.88 s | Travel in final 1.44 s, unloaded |
+|---|---:|---:|---:|---:|
+| REINFORCE | 51.6% | 78.1% | 81.3% | −3.10 cm |
+| CEM | 78.1% | 100% | 100% | +1.52 cm |
+| MAP-Elites | 4.7% | 4.7% | 4.7% | −0.03 cm |
+| MAP-Elites with posture reward | 33.6% | 90.6% | 67.2% | −16.27 cm |
+
+The height-based fall metric misses tipped poses. MAP-Elites often settles
+low and barely moves after the first half. The posture reward improved
+short-term survival over REINFORCE but regressed over the longer trial.
+**No controller finished upright in the unloaded long trial.** Upright
+requires no prior fall, at least 80% of nominal leg height and the torso's
+local Z axis within 30 degrees of vertical. These runs do not establish walking.
 
 ## Historical 2D results
 

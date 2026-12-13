@@ -1,0 +1,98 @@
+{
+  "seed": 73921,
+  "trials": 128,
+  "scores": {
+    "rlbase": {
+      "short": {
+        "distance": 0.056423645466566086,
+        "final_upright_rate": 0.0,
+        "second_half_distance": 0.047903820872306824,
+        "fall_rate": 0.515625,
+        "energy": 0.10941930115222931
+      },
+      "long": {
+        "distance": 0.02542189508676529,
+        "final_upright_rate": 0.0,
+        "second_half_distance": -0.031001750379800797,
+        "fall_rate": 0.78125,
+        "energy": 0.20026595890522003
+      },
+      "loaded": {
+        "distance": 0.03265085071325302,
+        "final_upright_rate": 0.0,
+        "second_half_distance": -0.023845141753554344,
+        "fall_rate": 0.8125,
+        "energy": 0.1863820105791092
+      }
+    },
+    "cem2": {
+      "short": {
+        "distance": 0.04161316901445389,
+        "final_upright_rate": 0.0703125,
+        "second_half_distance": 0.04269720986485481,
+        "fall_rate": 0.78125,
+        "energy": 47.08287811279297
+      },
+      "long": {
+        "distance": 0.05683460459113121,
+        "final_upright_rate": 0.0,
+        "second_half_distance": 0.015221428126096725,
+        "fall_rate": 1.0,
+        "energy": 50.682456970214844
+      },
+      "loaded": {
+        "distance": 0.047413475811481476,
+        "final_upright_rate": 0.0,
+        "second_half_distance": 0.011945892125368118,
+        "fall_rate": 1.0,
+        "energy": 44.4760627746582
+      }
+    },
+    "map": {
+      "short": {
+        "distance": 0.13277968764305115,
+        "final_upright_rate": 0.0,
+        "second_half_distance": -0.0015592353884130716,
+        "fall_rate": 0.046875,
+        "energy": 28.2581844329834
+      },
+      "long": {
+        "distance": 0.13250309228897095,
+        "final_upright_rate": 0.0,
+        "second_half_distance": -0.0002765851386357099,
+        "fall_rate": 0.046875,
+        "energy": 66.9474868774414
+      },
+      "loaded": {
+        "distance": 0.13358378410339355,
+        "final_upright_rate": 0.0,
+        "second_half_distance": -3.581129931262694e-05,
+        "fall_rate": 0.046875,
+        "energy": 66.97432708740234
+      }
+    },
+    "upright": {
+      "short": {
+        "distance": 0.10508716106414795,
+        "final_upright_rate": 0.0,
+        "second_half_distance": 0.11266432702541351,
+        "fall_rate": 0.3359375,
+        "energy": 3.646880865097046
+      },
+      "long": {
+        "distance": -0.05763647332787514,
+        "final_upright_rate": 0.0,
+        "second_half_distance": -0.1627236306667328,
+        "fall_rate": 0.90625,
+        "energy": 4.65593147277832
+      },
+      "loaded": {
+        "distance": 0.04453395679593086,
+        "final_upright_rate": 0.0,
+        "second_half_distance": -0.08686184138059616,
+        "fall_rate": 0.671875,
+        "energy": 6.750814437866211
+      }
+    }
+  }
+}

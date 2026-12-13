@@ -1,0 +1,10 @@
+{
+  "run_id": "rlbase",
+  "policy": "reinforce",
+  "seed": 7,
+  "steps": 1440,
+  "batch": 64,
+  "snapshot_every": 72,
+  "randomized": false,
+  "update_every": 72
+}

@@ -42,7 +42,12 @@ def rollout(path, params, seed, trials, payload=1., horizon=HORIZON, frames=None
         dx.append(info["dx"] * info["active"])
         energy.append(info["energy"] * info["active"])
         falls.append(info["fell"] & info["active"])
+    up = np.array([d.xmat[1, 8] for d in env.data])
+    upright = (up >= np.cos(np.pi / 6)) & (env.torso_height() >= .8 * body.nominal_hip_height())
+    upright &= ~np.any(falls, axis=0)
     summary = dict(distance=float(np.sum(dx, axis=0).mean()),
+                   final_upright_rate=float(upright.mean()),
+                   second_half_distance=float(np.sum(dx[horizon // 2:], axis=0).mean()),
                    fall_rate=float(np.any(falls, axis=0).mean()),
                    energy=float(np.sum(energy, axis=0).mean()))
     return summary, np.asarray(dx), np.asarray(falls)

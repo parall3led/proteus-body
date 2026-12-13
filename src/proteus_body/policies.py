@@ -155,6 +155,9 @@ class REINFORCEAgent(BaseAgent):
 
 
 def save_agent(agent, path):
+    if isinstance(agent, SearchAgent):
+        np.savez(path, policy=agent.name, weights=agent.weights)
+        return
     from dataclasses import asdict
     state = (asdict(agent.cfg) if agent.name == "periodic" else
              dict(weights=agent.weights, baseline=agent.baseline))
@@ -163,6 +166,8 @@ def save_agent(agent, path):
 
 def load_agent(path):
     with np.load(path) as data:
+        if data["policy"].item() in ("cem", "map"):
+            return SearchAgent(data["weights"], data["policy"].item())
         if data["policy"].item() == "periodic":
             return PeriodicGaitAgent(PeriodicGaitConfig(**{
                 k: data[k].item() for k in data.files if k != "policy"}))
@@ -170,3 +175,32 @@ def load_agent(path):
         agent.weights[:] = data["weights"]
         agent.baseline = data["baseline"].item()
         return agent
+
+
+class SearchAgent(BaseAgent):
+    """Mirrored feedback policy for episodic policy search."""
+    name = "cem"
+
+    def __init__(self, weights, name="cem"):
+        self.name = name
+        self.weights = weights
+        self.reset()
+
+    def reset(self):
+        self.step = 0
+
+    def act(self, obs, rng):
+        # One set of coefficients per candidate or one shared by the batch.
+        phase = self.step * .02 * 2 * np.pi * 1.7
+        self.step += 1
+        angles = obs[:, 5:9].reshape(-1, 2, 2).copy()
+        angles[:, :, 0] += np.pi / 2
+        rates = obs[:, 9:13].reshape(-1, 2, 2)
+        features = np.empty((len(obs), 2, 11))
+        features[:, :, :4] = obs[:, None, [1, 2, 3, 4]] * [1, .1, 1, .3]
+        features[:, :, 4:6] = angles
+        features[:, :, 6:8] = rates * .1
+        features[:, :, 8] = obs[:, 13:15]
+        features[:, :, 9:] = np.array([[1], [-1]]) * [np.sin(phase), np.cos(phase)]
+        feedback = features @ self.weights
+        return np.tanh(feedback - 1.5 * angles - .09 * rates).reshape(-1, 4)
