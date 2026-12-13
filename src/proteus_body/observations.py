@@ -1,11 +1,11 @@
 """Proprioceptive observations + target direction.
 
 Observation vector per env (shape (B, OBS_DIM)):
-     0  torso_height         absolute y of torso center
-     1  torso_theta          torso orientation (0 = horizontal)
-     2  torso_omega          torso angular velocity
+     0  torso_height         absolute z of torso center
+     1  torso_theta          torso pitch (0 = horizontal)
+     2  torso_omega          negative local Y angular velocity
      3  torso_vx             torso linear x velocity
-     4  torso_vy             torso linear y velocity
+     4  torso_vz             torso linear z velocity
      5  left_hip_rel_angle   theta[thigh_L] - theta[torso]
      6  left_knee_rel_angle  theta[shin_L]  - theta[thigh_L]
      7  right_hip_rel_angle  theta[thigh_R] - theta[torso]
@@ -51,11 +51,11 @@ def build_obs(env) -> np.ndarray:
         target_dir = np.ones(env.B, dtype=np.float32)
 
     return np.stack([
-        env.pos[:, 0, 1],
+        env.torso_height(),
         env.theta[:, 0],
         env.omega[:, 0],
         env.vel[:, 0, 0],
-        env.vel[:, 0, 1],
+        env.vel[:, 0, 2],
         l_hip, l_knee,
         r_hip, r_knee,
         l_hip_v, l_knee_v,

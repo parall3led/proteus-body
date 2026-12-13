@@ -42,7 +42,7 @@ def compute_reward(env, prev_x: np.ndarray, torques: np.ndarray):
     energy = (tau_norm * tau_norm).sum(axis=1)
 
     nominal_h = env.body.nominal_hip_height()
-    fell = env.pos[:, 0, 1] < cfg.fall_height_frac * nominal_h
+    fell = env.torso_height() < cfg.fall_height_frac * nominal_h
     active = ~env.done
 
     reward = (

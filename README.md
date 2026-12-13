@@ -1,8 +1,34 @@
-# Proteus Body
+# Proteus Body · MuJoCo
 
 Can a controller keep moving when its body changes halfway through a rollout?
-This 2D NumPy simulator gives a horizontal torso two legs, four torque
-commands and 16 proprioceptive and target features. It hides the body parameters.
+MuJoCo simulates a free-floating torso, two legs and four motorized hinges.
+The torso spans the lateral Y axis. X is forward and Z is up. The hips and
+knees swing in the torso's sagittal plane. The body can roll, pitch, yaw
+and move sideways. The original 16 policy inputs retain pitch, vertical
+motion, joint state and contacts, so roll, yaw and lateral motion remain
+hidden. Existing checkpoints load, but their performance can change.
+
+![3D MuJoCo rollout with the original feedback controller](results/runs/mujoco/demo/replay.gif)
+
+## Quick start
+
+```sh
+python -m pip install -r requirements.txt
+export PYTHONPATH=src
+python -m proteus_body.demo --run-id mujoco
+python -m proteus_body.gui --run-id mujoco
+```
+
+The demo writes a GIF and XYZ trajectories to `results/runs/mujoco/demo/`.
+Drag in the interactive view to rotate the camera. Each batch row has a
+separate MuJoCo model and state. Reset rebuilds geometry from morphology.
+Gravity, friction, actuator strength and torso payload can change during
+a rollout. MuJoCo derives inertia from capsule geometry.
+
+## Historical 2D results
+
+The figures and scores below were recorded with the previous NumPy solver.
+Use a fresh run ID for 3D experiments.
 
 ![A selected simulated stepping sequence](results/runs/main/demo/replay.gif)
 
@@ -30,17 +56,17 @@ Neither policy maintains an estimate of its body.
 [Raw scores](results/runs/main/eval.json) · [Run log](results/learnings.md) ·
 [Research plan](PLAN.md) · [Hardware roadmap](HARDWARE.md)
 
-## Reproduce the headline run
+## Run the benchmark in MuJoCo
 
-From the repository root with Python, NumPy and Matplotlib available,
+After installing the requirements,
 run the following commands. GIF export uses Matplotlib's PillowWriter.
 
 ```sh
 export PYTHONPATH=src
-python3 -m proteus_body.evaluate --run-id main --seed 7 --steps 3600 --batch 128 --snapshot-every 72 --trials 128
-python3 -m proteus_body.report --run-id main
-python3 -m proteus_body.demo --run-id main
-python3 -m proteus_body.learnings --run-id main
+python3 -m proteus_body.evaluate --run-id mujoco --seed 7 --steps 3600 --batch 128 --snapshot-every 72 --trials 128
+python3 -m proteus_body.report --run-id mujoco
+python3 -m proteus_body.demo --run-id mujoco
+python3 -m proteus_body.learnings --run-id mujoco
 ```
 
 Evaluation runs the fixed periodic baseline once, trains each learned policy
@@ -68,7 +94,7 @@ Snapshots refresh the checkpoint. Replay records a fresh nominal rollout.
 Use an interactive Matplotlib backend for live sliders, policy switching,
 pause and reset. The tuner allows longer trials of up to 400 commands.
 
-## Separate experiment with a weakened hip
+## Historical 2D experiment with a weakened hip
 
 How does an articulated walker respond when one hip loses half its strength?
 Proteus simulates a torso and two jointed legs in NumPy. Four actuators control
@@ -103,9 +129,9 @@ with that memory disabled.
 return and effort summed over active steps. Effort is squared normalized torque.
 Body lengths, masses and strengths vary by up to 10% around their defaults.
 
-### Reproduce the comparison
+### Run the comparison in MuJoCo
 
-Use Python with NumPy, Matplotlib and Pillow. Run from the repository root.
+Install the requirements above. Run from the repository root.
 
 ```sh
 export PYTHONPATH=src

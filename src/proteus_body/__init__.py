@@ -1,8 +1,8 @@
-"""Proteus Body — tiny 2D articulated locomotion.
+"""Proteus Body — 3D articulated locomotion.
 
 Public submodules:
     morphology    body parameters (limbs, masses, joint limits, actuator strength)
-    env           vectorized 2D semi-implicit Euler physics with ground contact
+    env           batched MuJoCo physics with ground contact
     observations  proprioception + target direction
     rewards       forward progress minus energy minus falls
     policies      periodic open-loop gait baseline + continuous-action REINFORCE

@@ -41,3 +41,35 @@ def test_finished_rows_stay_silent_until_reset():
     assert not env.done.any()
     assert (env.t == 0).all()
     assert done.all()  # Previous step results must survive reset.
+
+
+def test_free_root_and_3d_kinematics():
+    env = make_env()
+    assert env.models[0].nv == 10  # six free velocities plus four hinges
+    points = env.segment_endpoints()
+    assert points.shape == (4, 5, 2, 3)
+    np.testing.assert_allclose(points[:, 0, 0], points[:, 1, 0])
+    np.testing.assert_allclose(points[:, 0, 1], points[:, 3, 0])
+    np.testing.assert_allclose(np.linalg.norm(points[:, 0, 0] - points[:, 0, 1], axis=1),
+                               env.body.torso_length)
+    env.data[0].qvel[1] = 1
+    obs, *_ = env.step(np.zeros((4, 4)))
+    assert env.pos[0, 0, 1] > .015
+    np.testing.assert_allclose(obs[:, 0], env.pos[:, 0, 2])
+
+
+def test_contact_and_payload_preserve_rollout():
+    env = make_env()
+    env.cfg.episode_steps = 30
+    action = np.zeros((4, 4))
+    for _ in range(5):
+        env.step(action)
+    assert env.contact_left.any() and env.contact_right.any()
+    before = env.data[0].time
+    inertia = env.models[0].body_inertia[1].copy()
+    env.body.torso_mass[0] *= 1.5
+    env.step(action)
+    assert env.data[0].time > before
+    np.testing.assert_allclose(env.models[0].body_inertia[1], inertia * 1.5)
+    assert env.models[0].body_mass[1] == 6
+    assert env.models[1].body_mass[1] == 4

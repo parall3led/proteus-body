@@ -32,7 +32,7 @@ class Tuner:
 
         self.fig = plt.figure(figsize=(9, 6), facecolor=PAPER)
         self.fig.canvas.manager.set_window_title("Proteus Body")
-        ax = self.fig.add_axes([.04, .35, .92, .57])
+        ax = self.fig.add_axes([.04, .35, .92, .57], projection="3d")
         self.view = BodyView(ax)
         ax.set_title("PROTEUS BODY    /    LIVE", loc="left", color=INK, weight="bold")
         self.selector = RadioButtons(self.fig.add_axes([.72, .135, .23, .11]),

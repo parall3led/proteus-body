@@ -23,7 +23,8 @@ def report(path):
             if task == "swap":
                 time = row["recovery_steps"]
                 timing = "—" if time is None else f"{time:.1f}"
-                extra = f"{100*row['delta']:+.2f} | {row['recovered']}/{row['eligible']} | {timing}"
+                delta = "—" if row["delta"] is None else f"{100*row['delta']:+.2f}"
+                extra = f"{delta} | {row['recovered']}/{row['eligible']} | {timing}"
             rows.append(f"| {name} | {task} | {100*row['distance']:+.2f} | "
                         f"{row['fall_rate']:.1%} | {row['energy']:.2f} | {extra} |")
     table = "\n".join(rows)

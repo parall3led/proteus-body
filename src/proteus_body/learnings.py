@@ -8,9 +8,12 @@ from .train import RUNS
 def analyze(data):
     a, b = [data["scores"][k] for k in ("single", "randomized")]
     gap = b["held"]["distance"] - a["held"]["distance"]
-    delta = b["swap"]["delta"] - a["swap"]["delta"]
+    effect = "The paired swap comparison has no eligible trials in at least one group."
+    if None not in (a["swap"]["delta"], b["swap"]["delta"]):
+        delta = b["swap"]["delta"] - a["swap"]["delta"]
+        effect = f"The difference in paired swap effect was {100*delta:+.2f} cm."
     return (f"Randomized minus single-body training gave {100*gap:+.2f} cm "
-            f"on held-out bodies and {100*delta:+.2f} cm in paired swap effect. "
+            f"on held-out bodies. {effect} "
             f"With the payload left on through step {2*data['horizon']}, "
             f"{a['extended']['fall_rate']:.1%} of single-body trials and "
             f"{b['extended']['fall_rate']:.1%} of randomized trials fell.")

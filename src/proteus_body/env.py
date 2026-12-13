@@ -1,425 +1,154 @@
-"""Vectorized 2D articulated-body physics.
-
-Design choice: this is a *soft* constraint simulator, not a full featherstone
-articulated-body solver. Each of the 5 segments (torso + 4 limb pieces) is a
-rigid body with state (x, y, theta, vx, vy, omega). Joints are enforced each
-substep as a strong spring-damper pulling the two attachment points together
-and as an angular limit potential near the joint caps. Ground contact is a
-vertical spring + Coulomb friction. Semi-implicit Euler.
-
-Why this and not something fancier:
-  - It stays stable at reasonable dt without matrix inversions.
-  - It vectorizes cleanly across the batch dim with pure numpy array ops.
-  - It's easy to reason about when tuning: every force term is one line.
-  - PLAN.md explicitly says "stability matters more than realism".
-
-What we give up: the simulated body is a bit soft (joints stretch by ~1cm
-under load). That's acceptable here — the point is to train and compare
-policies, not to publish a physics engine.
-
-State layout (all arrays have a leading batch dim B):
-    pos     (B, 5, 2)   segment center positions (x, y)
-    vel     (B, 5, 2)   segment linear velocities
-    theta   (B, 5)      segment absolute angles (radians, 0 = +x)
-    omega   (B, 5)      segment angular velocities
-    done    (B,)        episode termination flag
-    t       (B,)        env-local step counter
-
-Segment indices (match morphology.py):
-    0 torso,  1 left_thigh,  2 left_shin,  3 right_thigh,  4 right_shin
-
-The joints connect:
-    (torso_bottom_left, thigh_top_left)      hip L   —  joints[0] angle = theta[2 or 1] - theta[0]
-    (thigh_bottom_left, shin_top_left)       knee L  —  joints[1]
-    (torso_bottom_right, thigh_top_right)    hip R   —  joints[2]
-    (thigh_bottom_right, shin_top_right)     knee R  —  joints[3]
-
-The torso is modeled as a horizontal rod of length `torso_length` centered on
-pos[:, 0]. Legs hang from the two torso endpoints (+/- torso_length/2 along the
-torso's local x).
-"""
-from __future__ import annotations
-
+"""Independent MuJoCo worlds with a batched controller interface (X forward, Z up)."""
 from dataclasses import dataclass
+
+import mujoco as mj
 import numpy as np
 
-from .morphology import BodyBatch, N_SEGMENTS, N_JOINTS
+from .morphology import BodyBatch, JOINT_NAMES
+from .observations import build_obs
+from .rewards import compute_reward
 
 
 @dataclass
 class EnvConfig:
-    """Physics + episode knobs."""
-    gravity: float = 9.8
-    dt: float = 0.0025               # physics substep
-    substeps: int = 8               # per env.step() call
-    joint_stiffness: float = 3500.0
-    joint_damping: float = 25.0
-    joint_limit_stiffness: float = 400.0
-    ground_y: float = 0.0
-    ground_stiffness: float = 6000.0
-    ground_damping: float = 35.0
-    friction: float = 1.0           # Coulomb coefficient
-    velocity_damping: float = 0.05  # fraction of velocity shed per substep
-    max_speed: float = 20.0         # safety clamp to keep sim bounded
-    max_omega: float = 40.0
-    episode_steps: int = 400        # env.step() calls (not substeps)
-    fall_height_frac: float = 0.35  # torso below this frac of nominal -> fall
+    gravity: float | np.ndarray = 9.8
+    dt: float = .0025
+    substeps: int = 8
+    friction: float | np.ndarray = 1.
+    episode_steps: int = 400
+    fall_height_frac: float = .35
 
 
-# Hip attachment offsets on the torso, expressed as a signed fraction of
-# torso_length applied to the torso's local x axis.
-HIP_SIDES = np.array([-0.5, +0.5], dtype=np.float32)  # left, right
-
-
-def _rot(theta: np.ndarray) -> np.ndarray:
-    """Build (B, S, 2, 2) rotation matrices from (B, S) angles."""
-    c = np.cos(theta)
-    s = np.sin(theta)
-    # Stack to (B, S, 2, 2).
-    r = np.stack([
-        np.stack([c, -s], axis=-1),
-        np.stack([s,  c], axis=-1),
-    ], axis=-2)
-    return r
-
-
-def _endpoints(pos: np.ndarray, theta: np.ndarray, half_len: np.ndarray):
-    """Return top (B, S, 2) and bottom (B, S, 2) endpoints for a rod.
-
-    A "rod" here is a limb segment whose local +x axis runs top->bottom. In
-    world space top = pos - R @ (half_len, 0), bottom = pos + R @ (half_len, 0).
-    For the torso we treat its local +x as the body's left->right axis so
-    endpoints are left/right instead of top/bottom; same math.
-    """
-    c = np.cos(theta)
-    s = np.sin(theta)
-    # Direction unit vector along local +x in world frame: (c, s)
-    dx = c * half_len
-    dy = s * half_len
-    top = np.stack([pos[..., 0] - dx, pos[..., 1] - dy], axis=-1)
-    bot = np.stack([pos[..., 0] + dx, pos[..., 1] + dy], axis=-1)
-    return top, bot
+def make_model(body, i, dt):
+    half = body.torso_length[i] / 2
+    hip = body.hip_limit[i]
+    legs = []
+    for j, (side, y, color) in enumerate([
+        ("left", half, ".03 .62 .56 1"), ("right", -half, ".98 .4 .15 1")
+    ]):
+        a, b = body.thigh_length[i, j], body.shin_length[i, j]
+        legs.append(f"""
+        <body name="{side}_thigh" pos="0 {y} 0">
+          <joint name="{side}_hip" range="{-hip} {hip}"/>
+          <geom fromto="0 0 0 0 0 {-a}" mass="{body.thigh_mass[i,j]}" rgba="{color}"/>
+          <body name="{side}_shin" pos="0 0 {-a}">
+            <joint name="{side}_knee" range="{body.knee_limit_lo[i]} {body.knee_limit_hi[i]}"/>
+            <geom name="{side}_shin" fromto="0 0 0 0 0 {-b}" mass="{body.shin_mass[i,j]}" rgba="{color}"/>
+            <site pos="0 0 {-b}" size=".003"/>
+          </body>
+        </body>""")
+    motors = ''.join(f'<motor joint="{name}"/>' for name in JOINT_NAMES)
+    return mj.MjModel.from_xml_string(f"""
+    <mujoco>
+      <compiler angle="radian"/>
+      <option timestep="{dt}" integrator="implicitfast"/>
+      <default>
+        <joint axis="0 -1 0" damping=".35" armature=".015" limited="true"/>
+        <geom type="capsule" size=".03" friction="0 .005 .0001"/>
+      </default>
+      <worldbody>
+        <light pos="0 0 3"/>
+        <geom type="plane" size="0 0 .1" rgba=".65 .72 .76 1"/>
+        <body name="torso">
+          <freejoint/>
+          <geom fromto="0 {half} 0 0 {-half} 0" size=".055" mass="{body.torso_mass[i]}" rgba=".1 .2 .32 1"/>
+          {''.join(legs)}
+        </body>
+      </worldbody>
+      <actuator>{motors}</actuator>
+    </mujoco>""")
 
 
 class BodyEnv:
-    """Vectorized 2D articulated locomotion env.
-
-    Minimal API, mirrors what train.py / evaluate.py need:
-        env.reset(rng)                          -> obs (B, obs_dim)
-        env.step(torques: (B, 4)) -> obs, reward, done, info
-        env.segment_endpoints()[idx]                -> endpoints for drawing
-    """
-
     def __init__(self, cfg: EnvConfig, body: BodyBatch, rng: np.random.Generator):
-        self.cfg = cfg
-        self.body = body
-        self.rng = rng
-        self.B = body.B
-        self._alloc_state()
-        self.reset(rng)
+        self.cfg, self.body, self.rng = cfg, body, rng
+        self.B = n = body.B
+        self.pos = np.zeros((n, 5, 3))
+        self.vel = np.zeros_like(self.pos)
+        self.theta = np.zeros((n, 5))
+        self.omega = np.zeros_like(self.theta)
+        self.contact_left = np.zeros(n)
+        self.contact_right = np.zeros(n)
+        self.last_torque = np.zeros((n, 4), np.float32)
+        self.reset()
 
-    # ---------- allocation / reset ----------
-
-    def _alloc_state(self):
-        B = self.B
-        self.pos = np.zeros((B, N_SEGMENTS, 2), dtype=np.float32)
-        self.vel = np.zeros((B, N_SEGMENTS, 2), dtype=np.float32)
-        self.theta = np.zeros((B, N_SEGMENTS), dtype=np.float32)
-        self.omega = np.zeros((B, N_SEGMENTS), dtype=np.float32)
-        self.done = np.zeros(B, dtype=bool)
-        self.t = np.zeros(B, dtype=np.int32)
-        self.initial_x = np.zeros(B, dtype=np.float32)
-        self.contact_left = np.zeros(B, dtype=np.float32)
-        self.contact_right = np.zeros(B, dtype=np.float32)
-        self.last_torque = np.zeros((B, N_JOINTS), dtype=np.float32)
-
-    def _segment_half_lengths(self) -> np.ndarray:
-        """Return (B, 5) half-lengths matching segment ordering."""
-        half = np.zeros((self.B, N_SEGMENTS), dtype=np.float32)
-        half[:, 0] = 0.5 * self.body.torso_length
-        half[:, 1] = 0.5 * self.body.thigh_length[:, 0]
-        half[:, 2] = 0.5 * self.body.shin_length[:, 0]
-        half[:, 3] = 0.5 * self.body.thigh_length[:, 1]
-        half[:, 4] = 0.5 * self.body.shin_length[:, 1]
-        return half
-
-    def _segment_masses(self) -> np.ndarray:
-        m = np.zeros((self.B, N_SEGMENTS), dtype=np.float32)
-        m[:, 0] = self.body.torso_mass
-        m[:, 1] = self.body.thigh_mass[:, 0]
-        m[:, 2] = self.body.shin_mass[:, 0]
-        m[:, 3] = self.body.thigh_mass[:, 1]
-        m[:, 4] = self.body.shin_mass[:, 1]
-        return m
-
-    def _segment_inertias(self) -> np.ndarray:
-        I = np.zeros((self.B, N_SEGMENTS), dtype=np.float32)
-        I[:, 0] = self.body.torso_inertia
-        I[:, 1] = self.body.thigh_inertia[:, 0]
-        I[:, 2] = self.body.shin_inertia[:, 0]
-        I[:, 3] = self.body.thigh_inertia[:, 1]
-        I[:, 4] = self.body.shin_inertia[:, 1]
-        return I
-
-    def reset(self, rng: np.random.Generator | None = None) -> np.ndarray:
+    def reset(self, rng=None):
         if rng is not None:
             self.rng = rng
-        B = self.B
-        hip_h = self.body.nominal_hip_height()  # (B,)
-        # Place torso at (0, hip_h + 0.02). Theta = 0 (horizontal rod).
-        self.pos[:] = 0.0
-        self.vel[:] = 0.0
-        self.theta[:] = 0.0
-        self.omega[:] = 0.0
-
-        self.pos[:, 0, 0] = 0.0
-        self.pos[:, 0, 1] = hip_h + 0.02
-
-        # Torso rod horizontal. Hip attachment points:
-        hx = HIP_SIDES[None, :] * self.body.torso_length[:, None]  # (B, 2)
-        # Legs hang nearly straight down. We use physics convention where
-        # +y is up; theta is measured from +x. A leg pointing down has
-        # theta = -pi/2 (sin(-pi/2) = -1, so adding half_len * sin(theta)
-        # to the hip y gives hip_y - half_len). Add a small perturbation so
-        # the initial state is not a degenerate equilibrium.
-        wobble = (self.rng.standard_normal((B, 4)) * 0.05).astype(np.float32)
-        self.theta[:, 1] = -np.pi / 2 + wobble[:, 0]  # L thigh
-        self.theta[:, 3] = -np.pi / 2 + wobble[:, 1]  # R thigh
-        self.theta[:, 2] = -np.pi / 2 + wobble[:, 2]  # L shin (straight below thigh)
-        self.theta[:, 4] = -np.pi / 2 + wobble[:, 3]  # R shin
-
-        # Place thigh centers at torso_bottom + half_thigh along theta direction.
-        thigh_half_L = 0.5 * self.body.thigh_length[:, 0]
-        thigh_half_R = 0.5 * self.body.thigh_length[:, 1]
-        shin_half_L = 0.5 * self.body.shin_length[:, 0]
-        shin_half_R = 0.5 * self.body.shin_length[:, 1]
-
-        # Hip points in world space:
-        torso_cx = self.pos[:, 0, 0]
-        torso_cy = self.pos[:, 0, 1]
-        hipL_x = torso_cx + hx[:, 0]    # torso theta = 0, so no rotation needed
-        hipL_y = torso_cy
-        hipR_x = torso_cx + hx[:, 1]
-        hipR_y = torso_cy
-
-        # Thigh center = hip + half_thigh * (cos theta, sin theta)
-        tL_cx = hipL_x + thigh_half_L * np.cos(self.theta[:, 1])
-        tL_cy = hipL_y + thigh_half_L * np.sin(self.theta[:, 1])
-        tR_cx = hipR_x + thigh_half_R * np.cos(self.theta[:, 3])
-        tR_cy = hipR_y + thigh_half_R * np.sin(self.theta[:, 3])
-        self.pos[:, 1, 0] = tL_cx
-        self.pos[:, 1, 1] = tL_cy
-        self.pos[:, 3, 0] = tR_cx
-        self.pos[:, 3, 1] = tR_cy
-
-        # Knee points = thigh bottom = thigh center + half_thigh * dir
-        kneeL_x = tL_cx + thigh_half_L * np.cos(self.theta[:, 1])
-        kneeL_y = tL_cy + thigh_half_L * np.sin(self.theta[:, 1])
-        kneeR_x = tR_cx + thigh_half_R * np.cos(self.theta[:, 3])
-        kneeR_y = tR_cy + thigh_half_R * np.sin(self.theta[:, 3])
-        # Shin center = knee + half_shin * dir.
-        self.pos[:, 2, 0] = kneeL_x + shin_half_L * np.cos(self.theta[:, 2])
-        self.pos[:, 2, 1] = kneeL_y + shin_half_L * np.sin(self.theta[:, 2])
-        self.pos[:, 4, 0] = kneeR_x + shin_half_R * np.cos(self.theta[:, 4])
-        self.pos[:, 4, 1] = kneeR_y + shin_half_R * np.sin(self.theta[:, 4])
-
-        self.done[:] = False
-        self.t[:] = 0
-        self.initial_x[:] = self.pos[:, 0, 0]
-        self.contact_left[:] = 0.0
-        self.contact_right[:] = 0.0
-        self.last_torque[:] = 0.0
-
-        from .observations import build_obs
+        self.done = np.zeros(self.B, bool)
+        self.t = np.zeros(self.B, int)
+        self.last_torque.fill(0)
+        # Recompile geometry after changes to randomized lengths and masses.
+        self.models = [make_model(self.body, i, self.cfg.dt) for i in range(self.B)]
+        self.data = [mj.MjData(m) for m in self.models]
+        heights = (self.body.thigh_length + self.body.shin_length).max(axis=1)
+        for i, d in enumerate(self.data):
+            d.qpos[2] = heights[i] + .04
+            d.qpos[7:] = self.rng.normal(0, .035, 4)
+            self._configure(i)
+            self._sync(i)
+        self.initial_x = self.pos[:, 0, 0].copy()
         return build_obs(self)
 
-    # ---------- dynamics ----------
+    def _configure(self, i):
+        m, d = self.models[i], self.data[i]
+        m.opt.gravity[2] = -np.broadcast_to(self.cfg.gravity, (self.B,))[i]
+        m.geom_friction[0, 0] = np.broadcast_to(self.cfg.friction, (self.B,))[i]
+        mass = float(self.body.torso_mass[i])
+        if mass != m.body_mass[1]:
+            m.body_inertia[1] *= mass / m.body_mass[1]
+            m.body_mass[1] = mass
+            # Recompute constants in a scratch state to preserve the live pose.
+            mj.mj_setConst(m, mj.MjData(m))
 
-    def _apply_joint_forces(self, torques: np.ndarray, forces: np.ndarray, moments: np.ndarray):
-        """Accumulate forces/moments from joint spring-damper + torques + limits.
+    def _sync(self, i):
+        m, d = self.models[i], self.data[i]
+        mj.mj_forward(m, d)
+        self.pos[i] = d.xipos[1:]
+        velocity = np.empty(6)
+        for k in range(5):
+            mj.mj_objectVelocity(m, d, mj.mjtObj.mjOBJ_GEOM, k + 1, velocity, 0)
+            self.vel[i, k] = velocity[3:]
+        # Preserve the sagittal angle convention of the 16-feature policies.
+        axis = d.xmat[1].reshape(3, 3)[:, 0]
+        pitch = np.arctan2(axis[2], np.hypot(*axis[:2]))
+        for dst, base, joints, offset in (
+            (self.theta, pitch, d.qpos[7:], -np.pi / 2),
+            (self.omega, -d.qvel[4], d.qvel[6:], 0),
+        ):
+            left = base + offset + joints[0]
+            right = base + offset + joints[2]
+            dst[i] = base, left, left + joints[1], right, right + joints[3]
+        ground = {c.geom2 for c in d.contact if c.geom1 == 0}
+        self.contact_left[i] = 3 in ground
+        self.contact_right[i] = 5 in ground
 
-        Modifies forces (B, S, 2) and moments (B, S) in place.
-        torques: (B, 4) joint actuator torque (signed), already clipped.
-        """
-        cfg = self.cfg
-        # Attachment pairs: (parent_seg, parent_local_x_sign, child_seg, child_local_x_sign)
-        # Parent local_x_sign = where on the parent's local x axis the joint lives.
-        #   torso: hip L at -1 side (local_x = -torso_half), hip R at +1
-        #   thigh: knee at +1 side (bottom)
-        # Child always attaches at its top (local_x = -1).
-        joints = [
-            # (parent_idx, parent_side, child_idx, child_side, is_hip, torque_idx, side)
-            (0, -1, 1, -1, True,  0, 0),  # L hip: torso left end <-> thigh L top
-            (1, +1, 2, -1, False, 1, 0),  # L knee: thigh L bottom <-> shin L top
-            (0, +1, 3, -1, True,  2, 1),  # R hip
-            (3, +1, 4, -1, False, 3, 1),  # R knee
-        ]
-        half_lens = self._segment_half_lengths()  # (B, S)
+    def step(self, torques):
+        cap = self.body.torque_cap
+        self.last_torque[:] = np.clip(torques, -cap, cap)
+        self.last_torque[self.done] = 0
+        prev = self.pos[:, 0, 0].copy()
+        for i in np.flatnonzero(~self.done):
+            self._configure(i)
+            self.data[i].ctrl[:] = self.last_torque[i]
+            mj.mj_step(self.models[i], self.data[i], nstep=self.cfg.substeps)
+            self._sync(i)
+            self.t[i] += 1
+        reward, info = compute_reward(self, prev, self.last_torque)
+        self.done = self.done | (self.t >= self.cfg.episode_steps) | info["fell"]
+        return build_obs(self), reward, self.done.copy(), info
 
-        for (pi, pside, ci, cside, is_hip, ti, leg_side) in joints:
-            # World positions of the two attachment points.
-            # Parent endpoint on local-x axis at pside * half_len_parent.
-            cp = np.cos(self.theta[:, pi]); sp = np.sin(self.theta[:, pi])
-            offp_x = pside * half_lens[:, pi] * cp
-            offp_y = pside * half_lens[:, pi] * sp
-            px = self.pos[:, pi, 0] + offp_x
-            py = self.pos[:, pi, 1] + offp_y
+    def segment_endpoints(self):
+        """World XYZ endpoints, shape (B, 5, 2, 3)."""
+        frames = np.empty((self.B, 5, 2, 3))
+        for frame, d in zip(frames, self.data):
+            lh, lk, rh, rk = d.xanchor[1:]
+            frame[:] = [(lh, rh), (lh, lk), (lk, d.site_xpos[0]),
+                        (rh, rk), (rk, d.site_xpos[1])]
+        return frames
 
-            cc = np.cos(self.theta[:, ci]); sc = np.sin(self.theta[:, ci])
-            offc_x = cside * half_lens[:, ci] * cc
-            offc_y = cside * half_lens[:, ci] * sc
-            cx = self.pos[:, ci, 0] + offc_x
-            cy = self.pos[:, ci, 1] + offc_y
+    def torso_height(self):
+        return self.pos[:, 0, 2].copy()
 
-            # Relative velocity at the attachment points.
-            vpx = self.vel[:, pi, 0] + (-offp_y) * self.omega[:, pi]
-            vpy = self.vel[:, pi, 1] + ( offp_x) * self.omega[:, pi]
-            vcx = self.vel[:, ci, 0] + (-offc_y) * self.omega[:, ci]
-            vcy = self.vel[:, ci, 1] + ( offc_x) * self.omega[:, ci]
-
-            # Spring-damper force pulling child toward parent.
-            dx = cx - px
-            dy = cy - py
-            dvx = vcx - vpx
-            dvy = vcy - vpy
-            fx = -cfg.joint_stiffness * dx - cfg.joint_damping * dvx
-            fy = -cfg.joint_stiffness * dy - cfg.joint_damping * dvy
-            # On child: +f, on parent: -f
-            forces[:, ci, 0] += fx
-            forces[:, ci, 1] += fy
-            forces[:, pi, 0] -= fx
-            forces[:, pi, 1] -= fy
-            # Moments from force applied at offset.
-            # Moment = r x F, with r = (offc_x, offc_y) on child.
-            moments[:, ci] += offc_x * fy - offc_y * fx
-            moments[:, pi] -= offp_x * fy - offp_y * fx
-
-            # Joint actuator torque: child receives +tau, parent receives -tau.
-            tau = torques[:, ti]
-            moments[:, ci] += tau
-            moments[:, pi] -= tau
-
-            # Joint limit potential on the *relative* angle (child - parent).
-            rel = self.theta[:, ci] - self.theta[:, pi]
-            if is_hip:
-                lim = self.body.hip_limit
-                # Nominal hip rest rel-angle is -pi/2 (leg points down from a
-                # horizontal torso). We penalize outside [-pi/2 - lim, -pi/2 + lim].
-                lo = -np.pi / 2 - lim
-                hi = -np.pi / 2 + lim
-            else:
-                # Knee relative angle: the shin relative to the thigh. At rest
-                # (straight leg) shin angle == thigh angle, so rel == 0. Knees
-                # bend one way (rel >= 0 in our convention).
-                lo = self.body.knee_limit_lo
-                hi = self.body.knee_limit_hi
-            over_hi = np.maximum(rel - hi, 0.0)
-            over_lo = np.maximum(lo - rel, 0.0)
-            lim_tau = -cfg.joint_limit_stiffness * (over_hi - over_lo)
-            moments[:, ci] += lim_tau
-            moments[:, pi] -= lim_tau
-
-    def _apply_ground_contact(self, forces: np.ndarray, moments: np.ndarray):
-        """Spring + Coulomb friction with the ground on shin bottoms only.
-
-        Ignoring foot contact from thighs/torso keeps this simple. We treat the
-        tip of each shin as the "foot".
-        """
-        cfg = self.cfg
-        half_lens = self._segment_half_lengths()
-        for ci, cs_name in enumerate([2, 4]):  # left shin, right shin
-            seg = cs_name
-            # Foot is the "bottom" tip of the shin (local +x side).
-            c = np.cos(self.theta[:, seg])
-            s = np.sin(self.theta[:, seg])
-            ox = half_lens[:, seg] * c
-            oy = half_lens[:, seg] * s
-            fx_pos = self.pos[:, seg, 0] + ox
-            fy_pos = self.pos[:, seg, 1] + oy
-            # Velocity at foot point.
-            vfx = self.vel[:, seg, 0] + (-oy) * self.omega[:, seg]
-            vfy = self.vel[:, seg, 1] + ( ox) * self.omega[:, seg]
-            pen = cfg.ground_y - fy_pos  # positive -> penetrating
-            in_contact = pen > 0.0
-            if ci == 0:
-                self.contact_left[:] = in_contact.astype(np.float32)
-            else:
-                self.contact_right[:] = in_contact.astype(np.float32)
-            # Normal force (upward).
-            fn = np.where(in_contact,
-                          cfg.ground_stiffness * pen - cfg.ground_damping * vfy,
-                          0.0)
-            fn = np.maximum(fn, 0.0)
-            # Friction force (horizontal), bounded by mu * |fn|, opposes vfx.
-            max_fric = cfg.friction * fn
-            # Use a tanh limiter for smoothness (avoids on/off chatter).
-            fric = -np.tanh(vfx * 3.0) * max_fric
-            # Apply to segment.
-            forces[:, seg, 0] += fric
-            forces[:, seg, 1] += fn
-            moments[:, seg] += ox * fn - oy * fric
-
-    def step(self, torques: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
-        """One env step. `torques` is (B, N_JOINTS). Returns (obs, reward, done, info)."""
-        cfg = self.cfg
-        # Clip torques to each env's actuator cap.
-        torques = np.clip(torques, -self.body.torque_cap, self.body.torque_cap).astype(np.float32)
-        self.last_torque[:] = torques
-
-        prev_x = self.pos[:, 0, 0].copy()
-
-        masses = self._segment_masses()
-        inertias = self._segment_inertias()
-        gravity = np.asarray(cfg.gravity).reshape(-1, 1)
-
-        for _ in range(cfg.substeps):
-            forces = np.zeros_like(self.pos)
-            moments = np.zeros_like(self.theta)
-            # Gravity on every segment.
-            forces[..., 1] -= masses * gravity
-            # Joint spring-damper + actuator + limit.
-            self._apply_joint_forces(torques, forces, moments)
-            # Ground contact on feet.
-            self._apply_ground_contact(forces, moments)
-            # Air-ish damping to bleed off numerical energy.
-            forces -= cfg.velocity_damping * masses[..., None] * self.vel / cfg.dt
-            moments -= cfg.velocity_damping * inertias * self.omega / cfg.dt
-
-            # Semi-implicit Euler: v += a dt, x += v dt.
-            a_lin = forces / masses[..., None]
-            a_ang = moments / inertias
-            self.vel += a_lin * cfg.dt
-            self.omega += a_ang * cfg.dt
-            # Safety clamps keep a diverging env from NaN-propagating.
-            np.clip(self.vel, -cfg.max_speed, cfg.max_speed, out=self.vel)
-            np.clip(self.omega, -cfg.max_omega, cfg.max_omega, out=self.omega)
-            self.pos += self.vel * cfg.dt
-            self.theta += self.omega * cfg.dt
-
-        # Reward + done computed in `rewards.py` to keep env lean.
-        from .rewards import compute_reward
-        reward, info = compute_reward(self, prev_x, torques)
-        self.t += 1
-        self.done = self.done | (self.t >= cfg.episode_steps) | info["fell"]
-
-        from .observations import build_obs
-        obs = build_obs(self)
-        return obs, reward, self.done.copy(), info
-
-    # ---------- introspection for rendering/eval ----------
-
-    def segment_endpoints(self) -> np.ndarray:
-        """Return (B, 5, 2, 2) array of [top, bottom] world positions per segment."""
-        half = self._segment_half_lengths()  # (B, S)
-        c = np.cos(self.theta); s = np.sin(self.theta)
-        dx = half * c
-        dy = half * s
-        top = np.stack([self.pos[..., 0] - dx, self.pos[..., 1] - dy], axis=-1)
-        bot = np.stack([self.pos[..., 0] + dx, self.pos[..., 1] + dy], axis=-1)
-        return np.stack([top, bot], axis=-2)  # (B, S, 2, 2)
-
-    def torso_height(self) -> np.ndarray:
-        return self.pos[:, 0, 1].copy()
-
-    def dx_from_start(self) -> np.ndarray:
+    def dx_from_start(self):
         return self.pos[:, 0, 0] - self.initial_x

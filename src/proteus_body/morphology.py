@@ -1,25 +1,7 @@
-"""Body parameters and joint graph for a 2D legged body.
+"""Batched parameters for a floating 3D torso and two articulated legs.
 
-A body is a torso plus two legs. Each leg is a two-link chain (hip + knee).
-We keep this fully vectorized across a batch dimension B so the physics in
-`env.py` can step many bodies in parallel.
-
-The joint graph is fixed (this is PLAN.md step 1 — a single morphology).
-Step 5 of the growth path is parameterized joint graphs; the way to add that
-later is a second dataclass holding an adjacency list and letting env.py walk
-it. For now we assume:
-
-    torso (free body: x, y, theta)
-     ├── left_hip  (revolute) ──── left_thigh ──── left_knee (revolute) ──── left_shin
-     └── right_hip (revolute) ──── right_thigh ──── right_knee (revolute) ──── right_shin
-
-So there are 4 actuated joints. Each limb segment has a length, a mass, and a
-rotational inertia (computed from a thin-rod assumption). Joint limits clamp
-the relative angle. Actuator strength is the torque cap.
-
-Everything here is pure data: arrays of shape (B, ...) where B is the batch
-size (typically the number of parallel envs). The env module consumes these
-arrays directly — no per-env Python objects in the hot loop.
+MuJoCo computes 3D inertias from capsule geometry. Rod inertia fields remain
+available for historical analyses. Reset after changing lengths or limb masses.
 """
 from __future__ import annotations
 

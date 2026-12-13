@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 from matplotlib.animation import PillowWriter
 from matplotlib.figure import Figure
-from matplotlib.ticker import MultipleLocator
+
 
 INK = "#193346"
 TEAL = "#00877b"
@@ -20,18 +20,16 @@ class BodyView:
         self.ax = ax
         self.center = 0.
         ax.set_facecolor(PAPER)
-        ax.set_aspect("equal")
-        ax.set_ylim(-.12, 1.14)
-        ax.set_yticks([])
-        ax.xaxis.set_major_locator(MultipleLocator(.5))
-        ax.tick_params(colors=INK, length=0)
-        ax.spines[:].set_visible(False)
-        ax.axhspan(-.12, 0, color="#e0e9e5")
-        ax.axhline(0, color="#96ada8")
-        ax.grid(axis="x", color="#dae4e0", linewidth=.8)
-        ax.set_xlabel("Position (m)", color=INK)
-        self.status = ax.text(.99, .96, "", transform=ax.transAxes,
-                              ha="right", va="top", color=INK, family="monospace")
+        ax.view_init(elev=19, azim=-56)
+        ax.set_box_aspect((1.6, 1, 1), zoom=1.1)
+        ax.set_ylim(-.5, .5)
+        ax.set_zlim(0, 1)
+        ax.set_xlabel("Forward (m)", color=INK)
+        ax.set_yticks([-.4, 0, .4])
+        ax.tick_params(colors=INK, labelsize=8, pad=0)
+        ax.zaxis.pane.set_facecolor("#c5ddd5")
+        self.status = ax.text2D(.5, .98, "", transform=ax.transAxes,
+                                ha="center", va="top", color=INK, family="monospace")
         self.rods = []
         for i, color in enumerate((INK, TEAL, TEAL, ORANGE, ORANGE)):
             rod, = ax.plot([], [], "o-", color=color, lw=11 if i == 0 else 6,
@@ -40,11 +38,13 @@ class BodyView:
 
     def draw(self, segments, seconds, label):
         x = segments[0, :, 0].mean()
-        self.center = np.clip(self.center, x - .5, x + .5)
-        self.ax.set_xlim(self.center - 1.35, self.center + 1.35)
+        self.center = np.clip(self.center, x - .23, x + .23)
+        self.ax.set_xlim(self.center - .8, self.center + .8)
         self.status.set_text(f"{label}   {seconds:.2f} s    {x:+.3f} m")
         for rod, points in zip(self.rods, segments):
-            rod.set_data(*points.T)
+            if points.shape[-1] == 2:  # Archived planar trajectories
+                points = np.column_stack((points[:, 0], np.zeros(2), points[:, 1]))
+            rod.set_data_3d(*points.T)
 
 
 def render(run):
@@ -54,11 +54,11 @@ def render(run):
         dt = float(data["dt"])
         label = str(data["policy"])
     fig = Figure(figsize=(7.2, 4.2), facecolor=PAPER)
-    ax = fig.add_axes([.04, .15, .92, .75])
-    ax.set_title("PROTEUS BODY    /    " + label.upper(), loc="left",
-                 color=INK, fontweight="bold", pad=10)
-    ax.text(.81, 1.04, "Left", transform=ax.transAxes, color=TEAL, weight="bold")
-    ax.text(.91, 1.04, "Right", transform=ax.transAxes, color=ORANGE, weight="bold")
+    ax = fig.add_axes([0, .06, 1, .82], projection="3d")
+    fig.text(.06, .92, "PROTEUS BODY    /    " + label.upper(),
+                 color=INK, fontweight="bold")
+    fig.text(.81, .92, "Left", color=TEAL, weight="bold")
+    fig.text(.88, .92, "Right", color=ORANGE, weight="bold")
     view = BodyView(ax)
     stride = max(1, round(.04 / dt))
     def draw(i):

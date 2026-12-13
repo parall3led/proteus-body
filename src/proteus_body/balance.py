@@ -1,6 +1,7 @@
 """Render the first paired feedback trial, holding terminal poses after falls."""
 from pathlib import Path
 
+import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -16,7 +17,7 @@ def render(out):
         frames = []
         trial("periodic", strength=strength, frames=frames)
         runs.append(frames)
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4.2), facecolor="#101d30")
+    fig, axes = plt.subplots(1, 2, subplot_kw={"projection": "3d"}, figsize=(10, 4.2), facecolor="#101d30")
     fig.subplots_adjust(left=.03, right=.97, top=.77, bottom=.17, wspace=.08)
     fig.text(.04, .89, "PROTEUS   /   Balance under load", color="white",
              size=17, weight="bold")
@@ -29,14 +30,18 @@ def render(out):
             clock.set_text(f"{t*.02:.2f} s")
             for i, ax in enumerate(axes):
                 ax.clear()
-                ax.set(xlim=(-.86, .86), ylim=(-.09, .94), aspect="equal")
+                ax.set(xlim=(-.86, .86), ylim=(-.55, .55), zlim=(0, 1))
+                ax.set_box_aspect((1.72, 1.1, 1), zoom=1.25)
+                ax.set_facecolor("#101d30")
+                ax.view_init(19, -56)
                 ax.axis("off")
-                ax.axhline(0, color="#688699", lw=1)
-                ax.axhspan(-.09, 0, color="#21344a")
+                ax.plot_surface(np.array([[-.86, .86]] * 2),
+                                np.array([[-.55, -.55], [.55, .55]]),
+                                np.zeros((2, 2)), color="#34516a", alpha=.5)
                 changed = i == 1 and t >= 10
                 color = "#ffae68" if changed else "#52e0c2"
                 label = "Left hip at 50%" if changed else "Full strength"
-                ax.text(.5, .96, label, ha="center", color=color, size=13,
+                ax.text2D(.5, .96, label, ha="center", color=color, size=13,
                         transform=ax.transAxes, weight="bold")
                 for j, points in enumerate(runs[i][t][0]):
                     c = "white" if j == 0 else color if j < 3 else "#80a9f6"
