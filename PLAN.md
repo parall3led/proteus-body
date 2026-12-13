@@ -1,4 +1,4 @@
-# Curiosity Adaptive Body
+# Proteus Body
 
 ## Big question
 
@@ -69,7 +69,7 @@ Measure distance, energy, falls, and recovery time across many seeds. Keep held-
 ## Suggested repository shape
 
 ```text
-src/curiosity_body/
+src/proteus_body/
   morphology.py
   env.py
   observations.py

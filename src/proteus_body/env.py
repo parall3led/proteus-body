@@ -50,20 +50,20 @@ from .morphology import BodyBatch, N_SEGMENTS, N_JOINTS
 class EnvConfig:
     """Physics + episode knobs."""
     gravity: float = 9.8
-    dt: float = 0.01                # physics substep
+    dt: float = 0.005               # physics substep
     substeps: int = 4               # per env.step() call
-    joint_stiffness: float = 1800.0
-    joint_damping: float = 20.0
-    joint_limit_stiffness: float = 350.0
+    joint_stiffness: float = 3500.0
+    joint_damping: float = 25.0
+    joint_limit_stiffness: float = 400.0
     ground_y: float = 0.0
-    ground_stiffness: float = 2000.0
-    ground_damping: float = 25.0
-    friction: float = 0.9           # Coulomb coefficient
-    velocity_damping: float = 0.02  # fraction of velocity shed per second
+    ground_stiffness: float = 6000.0
+    ground_damping: float = 35.0
+    friction: float = 1.0           # Coulomb coefficient
+    velocity_damping: float = 0.05  # fraction of velocity shed per second
     max_speed: float = 20.0         # safety clamp to keep sim bounded
     max_omega: float = 40.0
-    episode_steps: int = 300        # env.step() calls (not substeps)
-    fall_height_frac: float = 0.4   # torso below this frac of nominal -> fall
+    episode_steps: int = 400        # env.step() calls (not substeps)
+    fall_height_frac: float = 0.35  # torso below this frac of nominal -> fall
 
 
 # Hip attachment offsets on the torso, expressed as a signed fraction of
@@ -177,16 +177,16 @@ class BodyEnv:
 
         # Torso rod horizontal. Hip attachment points:
         hx = HIP_SIDES[None, :] * 0.5 * self.body.torso_length[:, None]  # (B, 2)
-        # Legs hang nearly straight down. Thigh angle: pi/2 means pointing +y
-        # (down in our screen convention); we use theta measured from +x,
-        # 0=+x, pi/2=+y. We want legs pointing down, so theta = pi/2.
-        # Add a tiny random perturbation so initial state isn't a degenerate
-        # equilibrium.
+        # Legs hang nearly straight down. We use physics convention where
+        # +y is up; theta is measured from +x. A leg pointing down has
+        # theta = -pi/2 (sin(-pi/2) = -1, so adding half_len * sin(theta)
+        # to the hip y gives hip_y - half_len). Add a small perturbation so
+        # the initial state is not a degenerate equilibrium.
         wobble = (self.rng.standard_normal((B, 4)) * 0.05).astype(np.float32)
-        self.theta[:, 1] = np.pi / 2 + wobble[:, 0]  # L thigh
-        self.theta[:, 3] = np.pi / 2 + wobble[:, 1]  # R thigh
-        self.theta[:, 2] = np.pi / 2 + wobble[:, 2]  # L shin (straight below thigh)
-        self.theta[:, 4] = np.pi / 2 + wobble[:, 3]  # R shin
+        self.theta[:, 1] = -np.pi / 2 + wobble[:, 0]  # L thigh
+        self.theta[:, 3] = -np.pi / 2 + wobble[:, 1]  # R thigh
+        self.theta[:, 2] = -np.pi / 2 + wobble[:, 2]  # L shin (straight below thigh)
+        self.theta[:, 4] = -np.pi / 2 + wobble[:, 3]  # R shin
 
         # Place thigh centers at torso_bottom + half_thigh along theta direction.
         thigh_half_L = 0.5 * self.body.thigh_length[:, 0]
@@ -303,11 +303,10 @@ class BodyEnv:
             rel = self.theta[:, ci] - self.theta[:, pi]
             if is_hip:
                 lim = self.body.hip_limit
-                # Nominal hip rest angle is pi/2 (leg down) relative to a
-                # horizontal torso. Measure overshoot above/below +/-pi/2 +/- lim.
-                # We penalize outside [pi/2 - lim, pi/2 + lim].
-                lo = np.pi / 2 - lim
-                hi = np.pi / 2 + lim
+                # Nominal hip rest rel-angle is -pi/2 (leg points down from a
+                # horizontal torso). We penalize outside [-pi/2 - lim, -pi/2 + lim].
+                lo = -np.pi / 2 - lim
+                hi = -np.pi / 2 + lim
             else:
                 # Knee relative angle: the shin relative to the thigh. At rest
                 # (straight leg) shin angle == thigh angle, so rel == 0. Knees

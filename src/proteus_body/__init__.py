@@ -1,4 +1,4 @@
-"""Curiosity Adaptive Body — tiny 2D articulated locomotion.
+"""Proteus Body — tiny 2D articulated locomotion.
 
 Public submodules:
     morphology    body parameters (limbs, masses, joint limits, actuator strength)

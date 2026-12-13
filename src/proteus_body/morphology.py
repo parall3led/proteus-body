@@ -39,8 +39,11 @@ class MorphologyConfig:
     shin_mass: float = 0.9
     # Joint limits (radians, relative angle = child - parent).
     hip_limit: float = 1.2          # +/- about 70 deg
-    knee_limit_lo: float = -2.2     # knees bend one way
-    knee_limit_hi: float = 0.05
+    # Knee relative angle = theta[shin] - theta[thigh]. Nominal rest is 0
+    # (straight leg). Knees bend backward (positive rel) in our convention;
+    # the small negative allowance prevents chatter right at the limit.
+    knee_limit_lo: float = -0.1
+    knee_limit_hi: float = 2.2
     # Actuator torque cap (N*m).
     actuator_strength: float = 22.0
 
