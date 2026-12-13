@@ -50,8 +50,8 @@ from .morphology import BodyBatch, N_SEGMENTS, N_JOINTS
 class EnvConfig:
     """Physics + episode knobs."""
     gravity: float = 9.8
-    dt: float = 0.005               # physics substep
-    substeps: int = 4               # per env.step() call
+    dt: float = 0.0025               # physics substep
+    substeps: int = 8               # per env.step() call
     joint_stiffness: float = 3500.0
     joint_damping: float = 25.0
     joint_limit_stiffness: float = 400.0
@@ -59,7 +59,7 @@ class EnvConfig:
     ground_stiffness: float = 6000.0
     ground_damping: float = 35.0
     friction: float = 1.0           # Coulomb coefficient
-    velocity_damping: float = 0.05  # fraction of velocity shed per second
+    velocity_damping: float = 0.05  # fraction of velocity shed per substep
     max_speed: float = 20.0         # safety clamp to keep sim bounded
     max_omega: float = 40.0
     episode_steps: int = 400        # env.step() calls (not substeps)
@@ -107,7 +107,7 @@ class BodyEnv:
     Minimal API, mirrors what train.py / evaluate.py need:
         env.reset(rng)                          -> obs (B, obs_dim)
         env.step(torques: (B, 4)) -> obs, reward, done, info
-        env.render_segments(idx)                -> endpoints for drawing
+        env.segment_endpoints()[idx]                -> endpoints for drawing
     """
 
     def __init__(self, cfg: EnvConfig, body: BodyBatch, rng: np.random.Generator):
@@ -176,7 +176,7 @@ class BodyEnv:
         self.pos[:, 0, 1] = hip_h + 0.02
 
         # Torso rod horizontal. Hip attachment points:
-        hx = HIP_SIDES[None, :] * 0.5 * self.body.torso_length[:, None]  # (B, 2)
+        hx = HIP_SIDES[None, :] * self.body.torso_length[:, None]  # (B, 2)
         # Legs hang nearly straight down. We use physics convention where
         # +y is up; theta is measured from +x. A leg pointing down has
         # theta = -pi/2 (sin(-pi/2) = -1, so adding half_len * sin(theta)
@@ -310,7 +310,7 @@ class BodyEnv:
             else:
                 # Knee relative angle: the shin relative to the thigh. At rest
                 # (straight leg) shin angle == thigh angle, so rel == 0. Knees
-                # bend one way (rel <= 0 in our convention).
+                # bend one way (rel >= 0 in our convention).
                 lo = self.body.knee_limit_lo
                 hi = self.body.knee_limit_hi
             over_hi = np.maximum(rel - hi, 0.0)
@@ -370,7 +370,7 @@ class BodyEnv:
 
         masses = self._segment_masses()
         inertias = self._segment_inertias()
-        gravity = cfg.gravity
+        gravity = np.asarray(cfg.gravity).reshape(-1, 1)
 
         for _ in range(cfg.substeps):
             forces = np.zeros_like(self.pos)
