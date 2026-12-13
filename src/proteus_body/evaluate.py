@@ -15,7 +15,7 @@ WINDOW = 8
 PAYLOAD = 1.4
 
 
-def rollout(path, params, seed, trials, payload=1., horizon=HORIZON):
+def rollout(path, params, seed, trials, payload=1., horizon=HORIZON, frames=None):
     rng = np.random.default_rng(seed)
     env = world(rng, trials)
     env.cfg.episode_steps = horizon
@@ -30,11 +30,15 @@ def rollout(path, params, seed, trials, payload=1., horizon=HORIZON):
     obs = env.reset()
     agent = load_agent(path / "policy.npz")
     dx, energy, falls = [], [], []
+    if frames is not None:
+        frames.append(env.segment_endpoints()[0])
     for t in range(horizon):
         if t == MID:
             body.torso_mass *= payload
             body.torso_inertia *= payload
         obs, _, info = advance(env, agent, obs, rng)
+        if frames is not None and info["active"][0]:
+            frames.append(env.segment_endpoints()[0])
         dx.append(info["dx"] * info["active"])
         energy.append(info["energy"] * info["active"])
         falls.append(info["fell"] & info["active"])
@@ -69,7 +73,11 @@ def compare(path, seed, trials):
     swap.update(recovery(control, changed, falls))
     held = [rollout(path, body, seed, trials)[0] for body in HELD]
     mean = {k: float(np.mean([row[k] for row in held])) for k in single}
-    extended, _, _ = rollout(path, NOMINAL, seed, trials, PAYLOAD, 2 * HORIZON)
+    frames = []
+    extended, _, _ = rollout(path, NOMINAL, seed, trials, PAYLOAD, 2 * HORIZON, frames)
+    (path / "swap").mkdir(exist_ok=True)
+    np.savez_compressed(path / "swap/replay.npz", segments=frames, dt=.02,
+                        policy="Load test", swap=MID)
     return dict(extended=extended, nominal=single, held=mean, bodies=held, swap=swap)
 
 

@@ -57,7 +57,7 @@ def run(run_id, policy="reinforce", seed=7, steps=3600, batch=128,
     rng = np.random.default_rng(seed)
     agent = PeriodicGaitAgent() if policy == "periodic" else REINFORCEAgent()
     with (path / "metrics.csv").open("w") as metrics, (path / "events.jsonl").open("w") as events:
-        writer = csv.writer(metrics)
+        writer = csv.writer(metrics, lineterminator="\n")
         writer.writerow(["step", "reward", "distance", "energy", "fall_rate"])
         totals = np.zeros(3)
         falls = np.zeros(batch, bool)

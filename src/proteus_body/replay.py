@@ -50,6 +50,7 @@ class BodyView:
 def render(run):
     with np.load(run / "replay.npz") as data:
         segments = data["segments"]
+        swap = int(data["swap"]) if "swap" in data else None
         dt = float(data["dt"])
         label = str(data["policy"])
     fig = Figure(figsize=(7.2, 4.2), facecolor=PAPER)
@@ -60,13 +61,19 @@ def render(run):
     ax.text(.91, 1.04, "Right", transform=ax.transAxes, color=ORANGE, weight="bold")
     view = BodyView(ax)
     stride = max(1, round(.04 / dt))
+    def draw(i):
+        status = "Torso" if swap is None else ("4.0 kg" if i < swap else "5.6 kg")
+        view.draw(segments[i], i * dt, status)
+        if swap is not None and i >= swap:
+            view.rods[0].set_color("#8446ad")
+
     writer = PillowWriter(fps=1 / (stride * dt))
     with writer.saving(fig, run / "replay.gif", dpi=100):
         for i in range(0, len(segments), stride):
-            view.draw(segments[i], i * dt, "Torso")
+            draw(i)
             writer.grab_frame()
         if (len(segments) - 1) % stride:
-            view.draw(segments[-1], (len(segments) - 1) * dt, "Torso")
+            draw(len(segments) - 1)
             writer.grab_frame()
 
 
