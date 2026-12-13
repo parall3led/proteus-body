@@ -30,6 +30,29 @@ Neither policy maintains an estimate of its body.
 [Raw scores](results/runs/main/eval.json) · [Run log](results/learnings.md) ·
 [Research plan](PLAN.md) · [Hardware roadmap](HARDWARE.md)
 
+## How many walkers would have fallen anyway?
+
+![Survival after the change with matched unchanged controls](results/survival/survival.png)
+
+We replayed each starting pose twice for 2.88 seconds. One trial kept the
+original mass throughout. The other added 40% to the torso after 0.72 seconds.
+The dotted line marks where the original short trial ended.
+
+| Training | Fell unchanged | Fell loaded | Fell only with load |
+|---|---:|---:|---:|
+| Single body | 89/128 | 125/128 | 36/128 |
+| Randomized | 14/128 | 120/128 | 106/128 |
+
+Randomized training kept more walkers upright under unchanged conditions.
+The extra load erased most of that advantage. Every walker that fell in
+the control also fell with the load. These results describe two frozen
+checkpoints from one training seed. Staying upright alone cannot establish
+forward walking or adaptation.
+
+Run `PYTHONPATH=src python3 -m proteus_body.survival` to regenerate the
+[paired counts and survival curves](results/survival/pairs.json) using
+the existing checkpoints.
+
 ## Reproduce the headline run
 
 From the repository root with Python, NumPy and Matplotlib available,
