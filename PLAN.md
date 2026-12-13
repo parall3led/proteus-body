@@ -28,7 +28,19 @@ Episode metrics and replay
 Training, adaptation, and held-out body evaluation
 ```
 
-Keep body definitions, physics, observations, reward, and policy interfaces separate. Start with an existing lightweight physics engine such as MuJoCo if available, with a small Python training harness. Save body parameters with each episode. Add a visual replay early because gait failures are easier to diagnose visually than from reward alone.
+Training speed matters, but physics fidelity sets a real limit here. Use a lightweight vectorized 2D simulator for the first learning loop, then validate promising policies in a more detailed engine. Keep body definitions, physics, observations, reward, and policy interfaces separate. Run many environments in batches, avoid rendering during training, and save compact summaries plus selected trajectories for replay. Profile simulation and policy inference independently before adding complexity.
+
+```text
+Body parameter batch → batched physics → proprioceptive observations
+          ↑                                       ↓
+          └──── actions and reward ← batched policy inference
+                              ↓
+              rollout buffer → learner → checkpoint
+                              ↓
+        fast training evaluation + detailed replay evaluation
+```
+
+Start with PPO because locomotion has continuous actions and it is a useful, established baseline. Use domain randomization over body parameters to improve transfer. Compare against simpler controllers where feasible, such as a periodic gait or a small parameter search, so RL is not accepted on visual impression alone. If a parameterized simulator is available, system identification or model-based adaptation may be more sample-efficient than relearning a policy after each change. Keep that as a later comparison, since inaccurate learned dynamics can mislead control.
 
 ## Growth path
 
@@ -39,6 +51,8 @@ Keep body definitions, physics, observations, reward, and policy interfaces sepa
 5. **New morphologies** — parameterize joint graphs and test transfer across bodies with different structures.
 6. **Hardware bridge** — first use logged data or a small safe test platform. Keep simulator and hardware action limits explicit, and validate transfer progressively.
 7. **General controller** — investigate policies conditioned on body descriptions or learned dynamics models, then evaluate on bodies never seen in training.
+
+Preserve two explicit simulation tiers. The fast tier supports batched training and broad randomization. The validation tier uses more detailed physics for shortlisted checkpoints and held-out morphologies. Promote a policy only when gains survive this validation. Consider compiled/vectorized physics if profiling shows the simulator limits throughput. Avoid a large 3D setup until the 2D loop answers the adaptation question.
 
 ## Research questions
 
@@ -69,4 +83,4 @@ tests/
 results/
 ```
 
-Begin with PPO and a compact policy. Keep algorithms swappable. Once the core experiment is reliable, compare recurrent policies and model-based adaptation. The central result is transfer and recovery, rather than a single impressive gait.
+Track simulation steps per second, wall time to a locomotion threshold, energy and fall rates, and transfer scores on held-out bodies. Begin with PPO and a compact policy. Keep algorithms swappable. Once the core experiment is reliable, compare recurrent policies and model-based adaptation. The central result is transfer and recovery across repeated trials, rather than a single impressive gait.
