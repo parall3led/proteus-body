@@ -1,0 +1,95 @@
+{
+  "config": {
+    "seed": 23,
+    "batch": 128,
+    "event": 10,
+    "horizon": 40
+  },
+  "passive": {
+    "pairs": 128,
+    "eligible": 128,
+    "post_dx": {
+      "sham": 0.011205496594641318,
+      "half_strength": 0.011205496594641318,
+      "paired_delta": 0.0
+    },
+    "effort": {
+      "sham": 0.0,
+      "half_strength": 0.0,
+      "paired_delta": 0.0
+    },
+    "reward": {
+      "sham": 0.6448219728190452,
+      "half_strength": 0.6448219728190452,
+      "paired_delta": 0.0
+    },
+    "active_steps": {
+      "sham": 30.0,
+      "half_strength": 30.0,
+      "paired_delta": 0.0
+    },
+    "fell": {
+      "sham": 0.0,
+      "half_strength": 0.0,
+      "paired_delta": 0.0
+    }
+  },
+  "periodic": {
+    "pairs": 128,
+    "eligible": 128,
+    "post_dx": {
+      "sham": -0.08108963413178571,
+      "half_strength": -0.08543515981159544,
+      "paired_delta": -0.004345525679809725
+    },
+    "effort": {
+      "sham": 46.72687448840588,
+      "half_strength": 47.76468700170517,
+      "paired_delta": 1.0378125132992864
+    },
+    "reward": {
+      "sham": -1.0442104162139003,
+      "half_strength": -0.4560678359121084,
+      "paired_delta": 0.5881425803017919
+    },
+    "active_steps": {
+      "sham": 28.84375,
+      "half_strength": 29.484375,
+      "paired_delta": 0.640625
+    },
+    "fell": {
+      "sham": 0.625,
+      "half_strength": 0.328125,
+      "paired_delta": -0.296875
+    }
+  },
+  "feedback": {
+    "pairs": 128,
+    "eligible": 128,
+    "post_dx": {
+      "sham": -0.0017944035747916587,
+      "half_strength": -0.001807214798361656,
+      "paired_delta": -1.281122356999731e-05
+    },
+    "effort": {
+      "sham": 0.04634239848275712,
+      "half_strength": 0.04312901109827294,
+      "paired_delta": -0.0032133873844841787
+    },
+    "reward": {
+      "sham": 0.5927760298363864,
+      "half_strength": 0.5927279984025517,
+      "paired_delta": -4.8031433834694326e-05
+    },
+    "active_steps": {
+      "sham": 30.0,
+      "half_strength": 30.0,
+      "paired_delta": 0.0
+    },
+    "fell": {
+      "sham": 0.0,
+      "half_strength": 0.0,
+      "paired_delta": 0.0
+    }
+  }
+}
