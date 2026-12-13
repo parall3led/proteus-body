@@ -1,0 +1,10 @@
+{
+  "run_id": "main",
+  "policy": "reinforce",
+  "seed": 7,
+  "steps": 3600,
+  "batch": 128,
+  "snapshot_every": 72,
+  "randomized": false,
+  "update_every": 72
+}

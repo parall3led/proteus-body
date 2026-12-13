@@ -1,0 +1,10 @@
+{
+  "run_id": "main/periodic",
+  "policy": "periodic",
+  "seed": 7,
+  "steps": 72,
+  "batch": 128,
+  "snapshot_every": 72,
+  "randomized": false,
+  "update_every": 72
+}

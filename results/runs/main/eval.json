@@ -1,0 +1,188 @@
+{
+  "seed": 10007,
+  "trials": 128,
+  "horizon": 72,
+  "swap_step": 36,
+  "mass_multiplier": 1.4,
+  "nominal": [
+    0.3,
+    4.0,
+    9.8,
+    1.0
+  ],
+  "held": [
+    [
+      0.27,
+      4.6,
+      9.0,
+      0.75
+    ],
+    [
+      0.33,
+      3.4,
+      10.0,
+      1.1
+    ],
+    [
+      0.28,
+      3.6,
+      11.0,
+      0.55
+    ],
+    [
+      0.32,
+      4.4,
+      8.5,
+      1.3
+    ]
+  ],
+  "scores": {
+    "periodic": {
+      "extended": {
+        "distance": -0.08560551702976227,
+        "fall_rate": 1.0,
+        "energy": 62.83827209472656
+      },
+      "nominal": {
+        "distance": -0.08765824139118195,
+        "fall_rate": 1.0,
+        "energy": 62.99014663696289
+      },
+      "held": {
+        "distance": -0.08036191761493683,
+        "fall_rate": 1.0,
+        "energy": 63.25592803955078
+      },
+      "bodies": [
+        {
+          "distance": -0.08219835162162781,
+          "fall_rate": 1.0,
+          "energy": 63.59764099121094
+        },
+        {
+          "distance": -0.09384863078594208,
+          "fall_rate": 1.0,
+          "energy": 69.4068603515625
+        },
+        {
+          "distance": -0.07067802548408508,
+          "fall_rate": 1.0,
+          "energy": 47.11920166015625
+        },
+        {
+          "distance": -0.07472266256809235,
+          "fall_rate": 1.0,
+          "energy": 72.90000915527344
+        }
+      ],
+      "swap": {
+        "distance": -0.08560551702976227,
+        "fall_rate": 1.0,
+        "energy": 62.83827209472656,
+        "eligible": 128,
+        "recovered": 0,
+        "recovery_steps": null,
+        "delta": 0.002052724827080965,
+        "post_fall_rate": 1.0
+      }
+    },
+    "single": {
+      "extended": {
+        "distance": 0.1997121274471283,
+        "fall_rate": 0.9765625,
+        "energy": 4.822235584259033
+      },
+      "nominal": {
+        "distance": 0.2001723051071167,
+        "fall_rate": 0.0,
+        "energy": 3.2828359603881836
+      },
+      "held": {
+        "distance": 0.17319410294294357,
+        "fall_rate": 0.009765625,
+        "energy": 3.266204357147217
+      },
+      "bodies": [
+        {
+          "distance": 0.13927842676639557,
+          "fall_rate": 0.0,
+          "energy": 3.2914679050445557
+        },
+        {
+          "distance": 0.2273322343826294,
+          "fall_rate": 0.0,
+          "energy": 3.235973596572876
+        },
+        {
+          "distance": 0.13583241403102875,
+          "fall_rate": 0.0390625,
+          "energy": 3.3921256065368652
+        },
+        {
+          "distance": 0.19033333659172058,
+          "fall_rate": 0.0,
+          "energy": 3.1452503204345703
+        }
+      ],
+      "swap": {
+        "distance": 0.19545897841453552,
+        "fall_rate": 0.0,
+        "energy": 3.2840805053710938,
+        "eligible": 128,
+        "recovered": 128,
+        "recovery_steps": 8.0,
+        "delta": -0.004713336005806923,
+        "post_fall_rate": 0.0
+      }
+    },
+    "randomized": {
+      "extended": {
+        "distance": 0.1491306573152542,
+        "fall_rate": 0.9375,
+        "energy": 5.714286804199219
+      },
+      "nominal": {
+        "distance": 0.19545891880989075,
+        "fall_rate": 0.0,
+        "energy": 2.978860378265381
+      },
+      "held": {
+        "distance": 0.16271288692951202,
+        "fall_rate": 0.068359375,
+        "energy": 2.937098443508148
+      },
+      "bodies": [
+        {
+          "distance": 0.12562914192676544,
+          "fall_rate": 0.0,
+          "energy": 3.0290944576263428
+        },
+        {
+          "distance": 0.2210102379322052,
+          "fall_rate": 0.0,
+          "energy": 2.8785626888275146
+        },
+        {
+          "distance": 0.12130014598369598,
+          "fall_rate": 0.2734375,
+          "energy": 3.0531516075134277
+        },
+        {
+          "distance": 0.18291202187538147,
+          "fall_rate": 0.0,
+          "energy": 2.7875850200653076
+        }
+      ],
+      "swap": {
+        "distance": 0.18968580663204193,
+        "fall_rate": 0.0,
+        "energy": 2.981682300567627,
+        "eligible": 128,
+        "recovered": 128,
+        "recovery_steps": 8.0,
+        "delta": -0.0057731023989617825,
+        "post_fall_rate": 0.0
+      }
+    }
+  }
+}
