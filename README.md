@@ -4,6 +4,12 @@ Can a controller keep moving when its body changes halfway through a rollout?
 This 2D NumPy simulator gives a horizontal torso two legs, four torque
 commands and 16 proprioceptive and target features. It hides the body parameters.
 
+![Survival after the change with matched unchanged controls](results/survival/survival.png)
+
+**With randomized training, 114 of 128 walkers stayed upright without the
+extra load. Only eight did with it.** The dotted line marks the original
+trial endpoint. [See the matched trials](#how-many-walkers-would-have-fallen-anyway).
+
 ![A selected simulated stepping sequence](results/runs/main/demo/replay.gif)
 
 **Stepping demonstration.** This feedback gait was selected by parameter
@@ -31,8 +37,6 @@ Neither policy maintains an estimate of its body.
 [Research plan](PLAN.md) · [Hardware roadmap](HARDWARE.md)
 
 ## How many walkers would have fallen anyway?
-
-![Survival after the change with matched unchanged controls](results/survival/survival.png)
 
 We replayed each starting pose twice for 2.88 seconds. One trial kept the
 original mass throughout. The other added 40% to the torso after 0.72 seconds.
