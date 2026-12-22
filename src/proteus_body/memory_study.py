@@ -87,10 +87,59 @@ def contrasts(scores, metric="post_reward"):
                                        - changed("memory", "no_change")))
 
 
+def plot(scores, output):
+    """One dot per training seed; bars are the mean over seeds."""
+    from matplotlib.figure import Figure
+    from matplotlib.ticker import PercentFormatter
+    ink, teal, orange = "#193346", "#00877b", "#cf5526"
+    def after(arm, source, metric):
+        return np.array([np.mean([s[source][c][metric] for c in CONDITIONS[1:]])
+                         for s in scores[arm]])
+    panels = [
+        ("Memory does not raise the score", "Reward after the change",
+         [("No memory", after("memoryless", "own", "post_reward"), teal),
+          ("Memory", after("memory", "own", "post_reward"), teal),
+          ("Told the\nchange", after("informed", "own", "post_reward"), teal)]),
+        ("But a memory of the wrong body trips it", "Fell",
+         [("Own memory", after("memory", "own", "fell"), teal),
+          ("Borrowed,\nsame change", after("memory", "same_change", "fell"), teal),
+          ("Borrowed,\nno change", after("memory", "no_change", "fell"), orange)])]
+    fig = Figure(figsize=(10, 4.2), layout="constrained", facecolor="#f6f8f5")
+    for ax, (title, label, groups) in zip(fig.subplots(1, 2), panels):
+        ax.set_facecolor("#f6f8f5")
+        columns = np.array([values for _, values, _ in groups])
+        for seed in columns.T:
+            ax.plot(range(len(groups)), seed, color="#536b78", lw=.8, alpha=.35, zorder=1)
+        for i, (_, values, color) in enumerate(groups):
+            ax.plot(np.full(len(values), i), values, "o", ms=8, color=color, mec="#f6f8f5",
+                    mew=1.5, zorder=2)
+            ax.hlines(values.mean(), i - .2, i + .2, color=ink, lw=2, zorder=3)
+            text = f"{values.mean():.0%}" if label == "Fell" else f"{values.mean():.2f}"
+            ax.annotate(text, (i + .23, values.mean()), va="center", color=ink,
+                        bbox=dict(fc="#f6f8f5", ec="none", pad=1))
+        ax.set_xticks(range(len(groups)), [name for name, _, _ in groups])
+        ax.set_xlim(-.4, len(groups) - .4)
+        ax.set_ylim(*((-.03, 1.03) if label == "Fell" else (0, 3.1)))
+        if label == "Fell":
+            ax.yaxis.set_major_formatter(PercentFormatter(1))
+        ax.set_ylabel(label)
+        ax.set_title(title, loc="left", color=ink, weight="bold")
+        ax.grid(axis="y", alpha=.25)
+        ax.set_axisbelow(True)
+        ax.spines[:].set_visible(False)
+        ax.tick_params(length=0)
+    fig.savefig(output, dpi=140)
+
+
 def job(task):
+    """Train one controller, or keep the finished one from an interrupted run."""
     arm, seed, generations = task
-    params, curve = train(arm, seed, generations)
     path = OUT / f"{arm}-{seed}.npz"
+    if path.exists():
+        with np.load(path) as saved:
+            if len(saved["curve"]) == generations:
+                return f"{path} already trained"
+    params, curve = train(arm, seed, generations)
     np.savez_compressed(path, params=params, curve=curve)
     return f"{path} {np.mean(curve[-50:]):.3f}"
 
@@ -116,4 +165,5 @@ if __name__ == "__main__":
                     strength=STRENGTH, contrasts={m: contrasts(scores, m) for m in METRICS},
                     scores=scores)
         (OUT / "scores.json").write_text(json.dumps(data, indent=2) + "\n")
+        plot(scores, OUT / "memory.png")
         print(json.dumps(data["contrasts"]["post_reward"], indent=2))

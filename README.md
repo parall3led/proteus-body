@@ -1,6 +1,8 @@
 # Proteus Body
 
 Can a controller keep moving when its body changes halfway through a rollout?
+[Memory did not help it](#does-memory-help-after-a-hidden-change), tested over eight seeds.
+
 This 2D NumPy simulator gives a horizontal torso two legs, four torque
 commands and 16 proprioceptive and target features. It hides the body parameters.
 
@@ -15,6 +17,55 @@ trial endpoint. [See the matched trials](#how-many-walkers-would-have-fallen-any
 **Stepping demonstration.** This feedback gait was selected by parameter
 search on one starting pose for visible foot lift and forward motion.
 It is separate from the three benchmark controllers.
+
+## Does memory help after a hidden change?
+
+**No, not on this task.** Across eight training seeds, controllers with memory
+scored about the same as controllers without it, whether or not the body changed.
+
+![Reward by controller, and falls when memory is swapped](results/memory/memory.png)
+
+Halfway through a 2.88 s trial the torso doubles in mass, or one joint drops to
+30% strength. Nothing tells the controller. Three kinds of controller share one
+architecture, training budget and set of trials:
+
+| Controller | Reward after the change | Fell |
+|---|---:|---:|
+| No memory: sees the current instant only | 2.69 | 0.6% |
+| Memory: leaky hidden units with learned time constants | 2.67 | 0.8% |
+| No memory, but told exactly what changed | 2.47 | 0.9% |
+
+- **Memory minus no memory: −0.02**, 95% interval −0.15 to +0.12.
+- **Knowing the change was not worth anything either: −0.22**, interval −0.50 to
+  +0.06. One of its eight seeds trained poorly and pulls the mean down. So this
+  task cannot show adaptation: feedback on posture and joint state already copes.
+- **The memory is still used.** Each trial was replayed with hidden state
+  borrowed from another trial. A donor that had the same change caused 18% falls;
+  a donor that had no change caused 52%. The controller relies on hidden state
+  that matches its body. That is not proof that it identifies the change, since
+  the hidden units also carry recent posture.
+
+Two pilot seeds had suggested that memory helped. Eight did not. The three
+comparisons were written down before the study seeds were trained, and the pilot
+seeds are not included.
+
+**The reward needed a fix first.** With the original fall threshold, 35% of
+standing height, pilot controllers sank and shuffled and a heavier torso barely
+mattered. Here a torso below 75% counts as a fall.
+
+**Next:** a task where the present instant is not enough, such as noisy or
+delayed sensors or no velocity readings. The told-the-change controller should
+win there before memory is tested again.
+
+```sh
+pip install -e '.[test]'
+python -m proteus_body.memory_study train   # 24 controllers, about 35 min on 2 cores
+python -m proteus_body.memory_study score   # rescore the checked-in controllers
+```
+
+Training uses a compiled copy of the physics loop (`fastcore.c`, built on first
+use, about 12 times faster) when a C compiler is present. Scores always come
+from the NumPy simulator. [All scores](results/memory/scores.json).
 
 ## What happened after the mass change?
 
@@ -94,30 +145,6 @@ squared torque per row and reports the fraction of rows that fell.
 Snapshots refresh the checkpoint. Replay records a fresh nominal rollout.
 Use an interactive Matplotlib backend for live sliders, policy switching,
 pause and reset. The tuner allows longer trials of up to 400 commands.
-
-## Does memory help after a hidden change?
-
-The controllers above cannot adapt by design: they see one instant at a time.
-`memory.py` trains three controllers with the same architecture, budget and
-trials. One has no memory, one has leaky hidden units with learned time
-constants, and one has no memory but is told exactly what changed. The last one
-checks the task itself: if knowing the change is worth nothing, memory cannot be
-credited with adapting to it.
-
-In these trials a torso below 75% of standing height counts as a fall. With the
-original 35% threshold, pilot controllers sank and shuffled, and a heavier torso
-barely mattered.
-
-```sh
-pip install -e '.[test]'
-python -m proteus_body.memory_study train
-python -m proteus_body.memory_study score
-```
-
-Training uses a compiled copy of the physics loop (`fastcore.c`, built on first
-use, about 12 times faster here) when a C compiler is present. Scores always
-come from the NumPy simulator. The 8-seed study is running; results will be
-added here.
 
 ## Separate experiment with a weakened hip
 
