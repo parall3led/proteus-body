@@ -95,6 +95,30 @@ Snapshots refresh the checkpoint. Replay records a fresh nominal rollout.
 Use an interactive Matplotlib backend for live sliders, policy switching,
 pause and reset. The tuner allows longer trials of up to 400 commands.
 
+## Does memory help after a hidden change?
+
+The controllers above cannot adapt by design: they see one instant at a time.
+`memory.py` trains three controllers with the same architecture, budget and
+trials. One has no memory, one has leaky hidden units with learned time
+constants, and one has no memory but is told exactly what changed. The last one
+checks the task itself: if knowing the change is worth nothing, memory cannot be
+credited with adapting to it.
+
+In these trials a torso below 75% of standing height counts as a fall. With the
+original 35% threshold, pilot controllers sank and shuffled, and a heavier torso
+barely mattered.
+
+```sh
+pip install -e '.[test]'
+python -m proteus_body.memory_study train
+python -m proteus_body.memory_study score
+```
+
+Training uses a compiled copy of the physics loop (`fastcore.c`, built on first
+use, about 12 times faster here) when a C compiler is present. Scores always
+come from the NumPy simulator. The 8-seed study is running; results will be
+added here.
+
 ## Separate experiment with a weakened hip
 
 How does an articulated walker respond when one hip loses half its strength?
