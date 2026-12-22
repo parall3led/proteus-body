@@ -368,6 +368,21 @@ class BodyEnv:
 
         prev_x = self.pos[:, 0, 0].copy()
 
+        self._integrate(torques)
+
+        # Reward + done computed in `rewards.py` to keep env lean.
+        from .rewards import compute_reward
+        reward, info = compute_reward(self, prev_x, torques)
+        self.t += 1
+        self.done = self.done | (self.t >= cfg.episode_steps) | info["fell"]
+
+        from .observations import build_obs
+        obs = build_obs(self)
+        return obs, reward, self.done.copy(), info
+
+    def _integrate(self, torques: np.ndarray) -> None:
+        """Advance the state by one command. `fastcore.py` has a compiled twin."""
+        cfg = self.cfg
         masses = self._segment_masses()
         inertias = self._segment_inertias()
         gravity = np.asarray(cfg.gravity).reshape(-1, 1)
@@ -395,16 +410,6 @@ class BodyEnv:
             np.clip(self.omega, -cfg.max_omega, cfg.max_omega, out=self.omega)
             self.pos += self.vel * cfg.dt
             self.theta += self.omega * cfg.dt
-
-        # Reward + done computed in `rewards.py` to keep env lean.
-        from .rewards import compute_reward
-        reward, info = compute_reward(self, prev_x, torques)
-        self.t += 1
-        self.done = self.done | (self.t >= cfg.episode_steps) | info["fell"]
-
-        from .observations import build_obs
-        obs = build_obs(self)
-        return obs, reward, self.done.copy(), info
 
     # ---------- introspection for rendering/eval ----------
 
