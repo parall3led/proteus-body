@@ -3,6 +3,8 @@
     python -m proteus_body.memory_study train --seeds 0 1 2 3 4 5 6 7 --jobs 2
     python -m proteus_body.memory_study score --seeds 0 1 2 3 4 5 6 7
 
+Add `--sensors onboard` to either command for the study with limited sensing.
+
 Three questions, fixed before the study seeds were trained:
 
     1. Is knowing the change worth anything?   informed - memoryless
@@ -11,6 +13,13 @@ Three questions, fixed before the study seeds were trained:
        the hidden state of another trial that had the same change, or of one that
        had none. Both donors start from the same foreign pose, so the difference
        is the change alone.
+
+With onboard sensors, two more, also fixed before those seeds were trained:
+
+    4. Does memory gain more when sensing is limited?
+       (memory - memoryless) onboard, less the same difference with ideal sensors
+    5. Once a controller has memory, is being told the change still worth anything?
+       informed_memory - memory. A gap is what memory failed to work out.
 """
 from __future__ import annotations
 
@@ -18,13 +27,17 @@ import argparse
 import json
 import os
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
 
-from .memory import ARMS, Changes, HORIZON, N_JOINTS, rollout, time_constants, train
+from .memory import ALL_ARMS, ARMS, Changes, HORIZON, N_JOINTS, rollout, time_constants, train
+from .sensing import IDEAL, ONBOARD
 
-OUT = Path("results/memory")
+# Name: sensor model, arms, output folder.
+STUDIES = {"ideal": (IDEAL, ARMS, Path("results/memory")),
+           "onboard": (ONBOARD, ALL_ARMS, Path("results/onboard"))}
 STARTS = 256
 STEP = HORIZON // 2
 PAYLOAD, STRENGTH = 2., .3
@@ -53,12 +66,14 @@ def by_condition(result):
             for i, c in enumerate(CONDITIONS)}
 
 
-def score(params, arm, seed=20_000, starts=STARTS):
+def score(params, arm, seed=20_000, starts=STARTS, sensing=IDEAL):
     changes, pose, donors = test_trials(starts)
-    out = dict(own=by_condition(rollout(params, arm, changes, seed, pose)))
-    if arm == "memory":
+    def run(donor=None):
+        return by_condition(rollout(params, arm, changes, seed, pose, donor, sensing=sensing))
+    out = dict(own=run())
+    if arm in ("memory", "informed_memory"):
         for name, donor in donors.items():
-            out[name] = by_condition(rollout(params, arm, changes, seed, pose, donor))
+            out[name] = run(donor)
         out["time_constants_s"] = time_constants(params).round(3).tolist()
     return out
 
@@ -78,13 +93,17 @@ def contrasts(scores, metric="post_reward"):
         return (values(arm, "payload", source) + values(arm, "weak_joint", source)) / 2
     gain = {c: values("memory", c) - values("memoryless", c) for c in CONDITIONS}
     gain_changed = changed("memory") - changed("memoryless")
-    return dict(
+    result = dict(
         knowing_the_change=interval(changed("informed") - changed("memoryless")),
         memory_after_change=interval(gain_changed),
         memory_without_change=interval(gain["unchanged"]),
         memory_extra_after_change=interval(gain_changed - gain["unchanged"]),
         stored_change_matters=interval(changed("memory", "same_change")
                                        - changed("memory", "no_change")))
+    if "informed_memory" in scores:
+        result["knowing_when_it_has_memory"] = interval(changed("informed_memory")
+                                                        - changed("memory"))
+    return result
 
 
 def plot(scores, output):
@@ -133,13 +152,14 @@ def plot(scores, output):
 
 def job(task):
     """Train one controller, or keep the finished one from an interrupted run."""
-    arm, seed, generations = task
-    path = OUT / f"{arm}-{seed}.npz"
+    study, arm, seed, generations = task
+    sensing, _, out = STUDIES[study]
+    path = out / f"{arm}-{seed}.npz"
     if path.exists():
         with np.load(path) as saved:
             if len(saved["curve"]) == generations:
                 return f"{path} already trained"
-    params, curve = train(arm, seed, generations)
+    params, curve = train(arm, seed, generations, sensing=sensing)
     np.savez_compressed(path, params=params, curve=curve)
     return f"{path} {np.mean(curve[-50:]):.3f}"
 
@@ -151,19 +171,32 @@ if __name__ == "__main__":
     parser.add_argument("--seeds", type=int, nargs="+", default=list(range(8)))
     parser.add_argument("--generations", type=int, default=1000)
     parser.add_argument("--jobs", type=int, default=os.cpu_count())
+    parser.add_argument("--sensors", choices=list(STUDIES), default="ideal")
     args = parser.parse_args()
-    OUT.mkdir(parents=True, exist_ok=True)
+    sensing, arms, out = STUDIES[args.sensors]
+    out.mkdir(parents=True, exist_ok=True)
     if args.action == "train":
-        tasks = [(arm, seed, args.generations) for seed in args.seeds for arm in ARMS]
+        tasks = [(args.sensors, arm, seed, args.generations)
+                 for seed in args.seeds for arm in arms]
         with ProcessPoolExecutor(args.jobs) as pool:
             for line in pool.map(job, tasks):
                 print(line, flush=True)
     else:
-        scores = {arm: [score(np.load(OUT / f"{arm}-{seed}.npz")["params"], arm)
-                        for seed in args.seeds] for arm in ARMS}
+        scores = {arm: [score(np.load(out / f"{arm}-{seed}.npz")["params"], arm, sensing=sensing)
+                        for seed in args.seeds] for arm in arms}
         data = dict(seeds=args.seeds, starts=STARTS, change_step=STEP, payload=PAYLOAD,
                     strength=STRENGTH, contrasts={m: contrasts(scores, m) for m in METRICS},
                     scores=scores)
-        (OUT / "scores.json").write_text(json.dumps(data, indent=2) + "\n")
-        plot(scores, OUT / "memory.png")
+        if args.sensors == "onboard":
+            reference = json.loads((STUDIES["ideal"][2] / "scores.json").read_text())
+            assert reference["seeds"] == args.seeds, "score the ideal study on the same seeds first"
+            data["sensing"] = asdict(sensing)
+            for metric in METRICS:
+                here, ideal = data["contrasts"][metric], reference["contrasts"][metric]
+                here["memory_gain_over_ideal_sensing"] = interval(
+                    np.subtract(here["memory_after_change"]["seeds"],
+                                ideal["memory_after_change"]["seeds"]))
+        (out / "scores.json").write_text(json.dumps(data, indent=2) + "\n")
+        if args.sensors == "ideal":
+            plot(scores, out / "memory.png")
         print(json.dumps(data["contrasts"]["post_reward"], indent=2))
