@@ -72,12 +72,33 @@ class EnvConfig:
     ground_stiffness: float = 6000.0
     ground_damping: float = 35.0
     friction: float = 1.0           # Coulomb coefficient
-    velocity_damping: float = 0.05  # fraction of velocity shed per substep
+    velocity_damping: float = 0.05  # fraction of velocity shed per substep; see `undamped`
+    joint_friction: float = 0.0     # N m s/rad, resists relative joint motion only
+    no_load_speed: float = 0.0      # rad/s where a motor's torque runs out; 0 = no limit
     max_speed: float = 20.0         # safety clamp to keep sim bounded
     max_omega: float = 40.0
     episode_steps: int = 400        # env.step() calls (not substeps)
     fall_height_frac: float = 0.35  # torso below this frac of nominal -> fall
     terrain: Terrain | None = None  # None is level ground at ground_y
+
+
+def undamped(**changes) -> EnvConfig:
+    """Physics without the drag that the default config applies to all motion.
+
+    The default sheds 5% of every velocity each substep. That is stable, but it
+    caps falling at 0.49 m/s and absorbs a shove within about 50 ms. Here losses
+    come from joint friction, contact and the joint springs, so a body in the air
+    falls at g and keeps its momentum. Joints are about four times stiffer, so
+    they stretch 2 to 3 cm on landing where the default stiffness gives 8, and
+    the substep is halved to keep a stability margin. tests/test_physics.py
+    checks all of this.
+
+    Motors lose torque linearly with speed and give none at 30 rad/s. Without
+    that limit a joint can deliver its full 22 N m at any speed.
+    """
+    return EnvConfig(**{"velocity_damping": 0., "joint_friction": .2, "no_load_speed": 30.,
+                        "joint_stiffness": 15000., "joint_damping": 50.,
+                        "dt": .00125, "substeps": 16, **changes})
 
 
 # Hip attachment offsets on the torso, expressed as a signed fraction of
@@ -309,7 +330,14 @@ class BodyEnv:
             moments[:, pi] -= offp_x * fy - offp_y * fx
 
             # Joint actuator torque: child receives +tau, parent receives -tau.
+            rate = self.omega[:, ci] - self.omega[:, pi]
             tau = torques[:, ti]
+            if cfg.no_load_speed:
+                # Straight torque-speed line: full torque at rest, none at the
+                # no-load speed, and braking up to the stall torque.
+                cap, share = self.body.torque_cap[:, ti], rate / cfg.no_load_speed
+                tau = np.clip(tau, -cap * np.clip(1 + share, 0, 1), cap * np.clip(1 - share, 0, 1))
+            tau = tau - cfg.joint_friction * rate
             moments[:, ci] += tau
             moments[:, pi] -= tau
 

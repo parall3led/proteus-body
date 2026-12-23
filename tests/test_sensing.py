@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from proteus_body.memory import Changes, N_PARAMS, initial_params, rollout
+from proteus_body.memory import Changes, N_PARAMS, Task, initial_params, rollout
 from proteus_body.sensing import (ANGLES, BODY_SPEED, FEET, GYRO, HEIGHT, IDEAL, ONBOARD, RATES,
                                   TILT, Motors, SensorConfig, Sensors)
 
@@ -66,7 +66,7 @@ def test_limited_sensing_reaches_the_controller():
     params = initial_params(np.random.default_rng(0))
     params += .1 * np.random.default_rng(1).standard_normal(N_PARAMS)
     changes = Changes.fixed(6, 72, payload=2.)
-    ideal, onboard, again = (rollout(params, "memory", changes, 4, sensing=s)["reward"]
+    ideal, onboard, again = (rollout(params, "memory", changes, 4, task=Task(sensing=s))["reward"]
                              for s in (IDEAL, ONBOARD, ONBOARD))
     assert (ideal != onboard).any()
     np.testing.assert_array_equal(onboard, again)

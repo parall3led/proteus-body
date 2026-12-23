@@ -25,12 +25,14 @@ from dataclasses import dataclass
 import numpy as np
 
 
-@dataclass
+@dataclass(frozen=True)
 class RewardConfig:
     forward_weight: float = 4.0
     energy_weight: float = 0.001
     fall_penalty: float = 2.0
     stay_up_bonus: float = 0.02
+    # Metres per command that earn reward. None pays for any speed.
+    max_paid_dx: float | None = None
 
 
 def compute_reward(env, prev_x: np.ndarray, torques: np.ndarray):
@@ -45,8 +47,9 @@ def compute_reward(env, prev_x: np.ndarray, torques: np.ndarray):
     fell = env.torso_height() < cfg.fall_height_frac * nominal_h
     active = ~env.done
 
+    paid = dx if rcfg.max_paid_dx is None else np.minimum(dx, rcfg.max_paid_dx)
     reward = (
-        rcfg.forward_weight * dx
+        rcfg.forward_weight * paid
         - rcfg.energy_weight * energy
         + rcfg.stay_up_bonus
     )

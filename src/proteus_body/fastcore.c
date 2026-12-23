@@ -12,7 +12,7 @@
 
 typedef struct {
     float dt, joint_k, joint_c, limit_k, ground_y, ground_k, ground_c;
-    float damping, max_speed, max_omega;
+    float damping, max_speed, max_omega, joint_friction, no_load_speed;
 } Params;
 
 typedef float Lane[W];
@@ -37,10 +37,16 @@ static inline void sincos_poly(float a, float *sine, float *cosine) {
     *cosine = (k == 1) | (k == 2) ? -w : w;
 }
 
+static inline float unit_range(float x) {
+    return x < 0 ? 0 : x > 1 ? 1 : x;
+}
+
 static void step_block(int substeps, const Params *p, Lane x[5], Lane y[5], Lane vx[5],
                        Lane vy[5], Lane th[5], Lane om[5], Lane h[5], Lane m[5], Lane in[5],
-                       Lane g, Lane mu, Lane tq[4], Lane hip, Lane klo, Lane khi,
+                       Lane g, Lane mu, Lane tq[4], Lane cap[4], Lane hip, Lane klo, Lane khi,
                        Lane slope, Lane bump, Lane wave, Lane edge, Lane contact[2]) {
+    /* Zero turns the torque-speed limit off: the line is then flat. */
+    float per_speed = p->no_load_speed > 0 ? 1 / p->no_load_speed : 0;
     for (int n = 0; n < substeps; n++) {
         Lane fx[5], fy[5], mz[5], ox[5], oy[5];
         for (int s = 0; s < 5; s++) LANES {
@@ -66,7 +72,11 @@ static void step_block(int substeps, const Params *p, Lane x[5], Lane y[5], Lane
                 float lo = knee ? klo[i] : -HALF_PI - hip[i];
                 float hi = knee ? khi[i] : -HALF_PI + hip[i];
                 float over = rel > hi ? rel - hi : 0, under = lo > rel ? lo - rel : 0;
-                float t = tq[j][i] - p->limit_k * (over - under);
+                float rate = om[c][i] - om[a][i], share = rate * per_speed;
+                float most = cap[j][i] * unit_range(1 - share);
+                float least = -cap[j][i] * unit_range(1 + share);
+                float motor = tq[j][i] < least ? least : tq[j][i] > most ? most : tq[j][i];
+                float t = motor - p->limit_k * (over - under) - p->joint_friction * rate;
                 fx[c][i] += px; fy[c][i] += py; mz[c][i] += cx * py - cy * px + t;
                 fx[a][i] -= px; fy[a][i] -= py; mz[a][i] -= ax * py - ay * px + t;
             }
@@ -110,13 +120,14 @@ void proteus_substeps(int bodies, int substeps, const Params *p,
                       float *pos, float *vel, float *theta, float *omega,
                       const float *half, const float *mass, const float *inertia,
                       const float *gravity, const float *friction, const float *torque,
+                      const float *caps,
                       const float *hip_limit, const float *knee_lo, const float *knee_hi,
                       const float *slopes, const float *bumps, const float *waves,
                       const float *edges,
                       float *contact_left, float *contact_right) {
     for (int start = 0; start < bodies; start += W) {
         Lane x[5], y[5], vx[5], vy[5], th[5], om[5], h[5], m[5], in[5];
-        Lane g, mu, tq[4], hip, klo, khi, slope, bump, wave, edge, contact[2];
+        Lane g, mu, tq[4], cap[4], hip, klo, khi, slope, bump, wave, edge, contact[2];
         LANES {
             int b = start + i < bodies ? start + i : bodies - 1;   /* pad the last block */
             for (int s = 0; s < 5; s++) {
@@ -126,12 +137,14 @@ void proteus_substeps(int bodies, int substeps, const Params *p,
                 h[s][i] = half[5*b + s];    m[s][i] = mass[5*b + s];
                 in[s][i] = inertia[5*b + s];
             }
-            for (int j = 0; j < 4; j++) tq[j][i] = torque[4*b + j];
+            for (int j = 0; j < 4; j++) {
+                tq[j][i] = torque[4*b + j]; cap[j][i] = caps[4*b + j];
+            }
             g[i] = gravity[b]; mu[i] = friction[b];
             hip[i] = hip_limit[b]; klo[i] = knee_lo[b]; khi[i] = knee_hi[b];
             slope[i] = slopes[b]; bump[i] = bumps[b]; wave[i] = waves[b]; edge[i] = edges[b];
         }
-        step_block(substeps, p, x, y, vx, vy, th, om, h, m, in, g, mu, tq, hip, klo, khi,
+        step_block(substeps, p, x, y, vx, vy, th, om, h, m, in, g, mu, tq, cap, hip, klo, khi,
                    slope, bump, wave, edge, contact);
         for (int i = 0; i < W && start + i < bodies; i++) {
             int b = start + i;
