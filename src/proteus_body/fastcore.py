@@ -16,11 +16,12 @@ from pathlib import Path
 
 import numpy as np
 
-from .env import BodyEnv
+from .env import BodyEnv, Terrain
 
 SOURCE = Path(__file__).with_suffix(".c")
 FIELDS = ("dt", "joint_stiffness", "joint_damping", "joint_limit_stiffness", "ground_y",
-          "ground_stiffness", "ground_damping", "velocity_damping", "max_speed", "max_omega")
+          "ground_stiffness", "ground_damping", "velocity_damping", "max_speed", "max_omega",
+          "joint_friction", "no_load_speed")
 
 
 class Params(ctypes.Structure):
@@ -50,7 +51,7 @@ def library():
             built.replace(target)     # atomic, so parallel runs cannot clash
     lib = ctypes.CDLL(str(target))
     array = np.ctypeslib.ndpointer(np.float32, flags="C_CONTIGUOUS")
-    lib.proteus_substeps.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.POINTER(Params)] + 15 * [array]
+    lib.proteus_substeps.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.POINTER(Params)] + 20 * [array]
     lib.proteus_substeps.restype = None
     return lib
 
@@ -60,9 +61,12 @@ class FastBodyEnv(BodyEnv):
         cfg, body = self.cfg, self.body
         def per_body(value):
             return np.broadcast_to(np.asarray(value, np.float32), self.B).copy()
+        land = cfg.terrain or Terrain()
         library().proteus_substeps(
             self.B, cfg.substeps, Params(*(getattr(cfg, name) for name in FIELDS)),
             self.pos, self.vel, self.theta, self.omega, self._segment_half_lengths(),
             self._segment_masses(), self._segment_inertias(), per_body(cfg.gravity),
-            per_body(cfg.friction), torques, body.hip_limit, body.knee_limit_lo,
-            body.knee_limit_hi, self.contact_left, self.contact_right)
+            per_body(cfg.friction), torques, body.torque_cap, body.hip_limit, body.knee_limit_lo,
+            body.knee_limit_hi, per_body(land.slope), per_body(land.bump),
+            per_body(2 * np.pi / np.asarray(land.bump_length)), per_body(land.start),
+            self.contact_left, self.contact_right)

@@ -7,6 +7,9 @@ trials. They differ only in what they can know:
     memory      the same units are leaky integrators with learned time constants
     informed    memoryless, but told exactly what changed (an upper reference)
 
+A fourth, `informed_memory`, has both. It is used with limited sensors, where
+memory can also help by filling in what is not measured.
+
 If `informed` does not beat `memoryless`, knowing the body is worth nothing on
 this task and the memory comparison cannot say anything about adaptation.
 
@@ -16,16 +19,20 @@ supplying a rhythm. The change comes at a random time in training.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Callable
 
 import numpy as np
 
-from .env import BodyEnv, EnvConfig
+from .env import BodyEnv, EnvConfig, Terrain, undamped
 from .fastcore import FastBodyEnv, library
 from .morphology import BodyBatch, MorphologyConfig, N_JOINTS
 from .observations import OBS_DIM, build_obs
 from .policies import scale_normalized_torques
+from .rewards import RewardConfig
+from .sensing import IDEAL, ONBOARD, Motors, SensorConfig, Sensors
 
 ARMS = ("memoryless", "memory", "informed")
+ALL_ARMS = (*ARMS, "informed_memory")
 HORIZON = 144
 HIDDEN = 6
 FALL_HEIGHT = .75   # stricter than the env default (.35), which rewards sinking and sliding
@@ -35,6 +42,22 @@ N_IN = OBS_DIM + 2 + N_CHANGE    # observation, clock, change (zero unless infor
 SHAPES = dict(direct=(N_JOINTS, N_IN), readout=(N_JOINTS, HIDDEN),
               encode=(HIDDEN, N_IN), leak=(HIDDEN,))
 N_PARAMS = sum(int(np.prod(s)) for s in SHAPES.values())
+
+
+@dataclass(frozen=True)
+class Task:
+    """What the controller senses, how the world moves, and what it is paid for."""
+    sensing: SensorConfig = IDEAL
+    physics: Callable = EnvConfig
+    reward: RewardConfig = RewardConfig()
+
+
+# The first study: exact state, the default drag, paid for any speed.
+DRAGGED = Task()
+# No drag, limited motors, and progress paid only up to 1 m/s.
+PACED = RewardConfig(max_paid_dx=.02)
+WALK = Task(IDEAL, undamped, PACED)
+WALK_ONBOARD = Task(ONBOARD, undamped, PACED)
 
 
 @dataclass
@@ -116,29 +139,42 @@ def inputs(obs, step, changes, informed):
 
 
 def rollout(params, arm, changes, seed, starts=None, donor=None,
-            trace=False, fast=False):
+            trace=False, fast=False, task=DRAGGED,
+            terrain=None, shove=0.):
     """Run each of P controllers on the same S trials. Results are (P, S) arrays.
 
     changes: S rows. starts: optional (S,) indices; trials with the same index
     get the same starting pose. donor: optional (S,) indices; from its change
     onward, trial i reads the hidden state of trial donor[i] instead of its own.
+    terrain: a Terrain whose fields are numbers or (S,) arrays. shove: torso impulse
+    in N s, a number or (S,), delivered at each trial's change step.
     """
-    if arm not in ARMS:
+    if arm not in ALL_ARMS:
         raise ValueError(f"unknown arm {arm!r}")
     p = unpack(params)
     P, S = len(p["leak"]), len(changes.step)
-    alpha = leak_rates(p["leak"])[:, None] if arm == "memory" else 1.
+    alpha = leak_rates(p["leak"])[:, None] if arm in ("memory", "informed_memory") else 1.
     every = changes.tile(P)
     rng = np.random.default_rng(seed)
     body = BodyBatch.from_config(MorphologyConfig(), P * S, rng)
-    env = (FastBodyEnv if fast else BodyEnv)(EnvConfig(episode_steps=HORIZON, fall_height_frac=FALL_HEIGHT), body, rng)
+    cfg = task.physics(episode_steps=HORIZON, fall_height_frac=FALL_HEIGHT)
+    if terrain is not None:
+        cfg.terrain = Terrain(**{k: np.tile(np.broadcast_to(v, S), P)
+                                 for k, v in vars(terrain).items()})
+    shove = np.tile(np.broadcast_to(shove, S), P)
+    env = (FastBodyEnv if fast else BodyEnv)(cfg, body, rng)
+    env.reward_cfg = task.reward
     pick = np.tile(np.arange(S) if starts is None else starts, P)
     for name in ("pos", "theta"):
         state = getattr(env, name)
         state[:] = state[:S][pick]
-    obs = build_obs(env)
+    told = arm.startswith("informed")
+    # Noise follows the starting pose, so matched trials share sensor errors.
+    sensors = Sensors(task.sensing, pick, [seed, 1])
+    motors = Motors(task.sensing, P * S, env.cfg.dt * env.cfg.substeps)
+    obs = sensors.read(build_obs(env))
     hidden = np.zeros((P, S, HIDDEN))
-    totals = {k: np.zeros(P * S) for k in ("reward", "post_reward", "post_dx", "post_energy")}
+    totals = {k: np.zeros(P * S) for k in ("reward", "post_reward", "dx", "post_dx", "post_energy")}
     fell = np.zeros(P * S, bool)
     early = np.zeros(P * S, bool)
     history = []
@@ -148,7 +184,8 @@ def rollout(params, arm, changes, seed, starts=None, donor=None,
             body.torso_mass[now] *= every.payload[now]
             body.torso_inertia[now] *= every.payload[now]
             body.torque_cap[now] *= every.strength[now]
-        x = inputs(obs, t, every, arm == "informed").reshape(P, S, N_IN)
+            env.shove(shove * now)
+        x = inputs(obs, t, every, told).reshape(P, S, N_IN)
         drive = np.tanh(x @ p["encode"].transpose(0, 2, 1))
         hidden = hidden + alpha * (drive - hidden)
         seen = hidden
@@ -157,16 +194,19 @@ def rollout(params, arm, changes, seed, starts=None, donor=None,
             seen = np.where(swap[:, None], hidden[:, donor], hidden)
         action = np.tanh(x @ p["direct"].transpose(0, 2, 1)
                          + seen @ p["readout"].transpose(0, 2, 1)).reshape(-1, N_JOINTS)
-        obs, reward, _, info = env.step(scale_normalized_torques(action, body))
+        truth, reward, _, info = env.step(motors.drive(scale_normalized_torques(action, body)))
+        obs = sensors.read(truth)
         active, post = info["active"], t >= every.step
         totals["reward"] += reward
         totals["post_reward"] += reward * post
+        totals["dx"] += info["dx"] * active
         totals["post_dx"] += info["dx"] * (active & post)
         totals["post_energy"] += info["energy"] * (active & post)
         fell |= info["fell"] & active
         early |= info["fell"] & active & ~post
         if trace:
             history.append(dict(segments=env.segment_endpoints(), alive=~fell,
+                                x=env.pos[:, 0, 0].copy(),
                                 hidden=hidden.copy(), reward=reward))
     tilt = np.abs((env.theta[:, 0] + np.pi) % (2 * np.pi) - np.pi)
     upright = ~fell & (tilt < np.pi / 6) & (env.torso_height() > .8 * body.nominal_hip_height())
@@ -177,7 +217,8 @@ def rollout(params, arm, changes, seed, starts=None, donor=None,
     return out
 
 
-def train(arm, seed, generations=1000, pairs=32, starts=32, sigma=.05, lr=.05):
+def train(arm, seed, generations=1000, pairs=32, starts=32, sigma=.05, lr=.05,
+          task=DRAGGED):
     """Antithetic evolution strategies with rank weights and Adam.
 
     The trial and noise streams depend only on `seed`, so the arms start from
@@ -192,7 +233,8 @@ def train(arm, seed, generations=1000, pairs=32, starts=32, sigma=.05, lr=.05):
         changes = Changes.sample(starts, rng)
         trial_seed = int(rng.integers(2**32))
         pop = theta + sigma * np.concatenate([noise, -noise])
-        score = rollout(pop, arm, changes, trial_seed, fast=fast)["reward"].mean(axis=1)
+        score = rollout(pop, arm, changes, trial_seed, fast=fast,
+                        task=task)["reward"].mean(axis=1)
         rank = np.argsort(np.argsort(score)) / (len(score) - 1) - .5
         grad = (rank[:pairs] - rank[pairs:]) @ noise / (pairs * sigma)
         m += .1 * (grad - m)
