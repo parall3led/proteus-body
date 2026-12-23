@@ -24,6 +24,7 @@ from typing import Callable
 import numpy as np
 
 from .env import BodyEnv, EnvConfig, Terrain, undamped
+from . import fastcore
 from .fastcore import FastBodyEnv, library
 from .morphology import BodyBatch, MorphologyConfig, N_JOINTS
 from .observations import OBS_DIM, build_obs
@@ -217,6 +218,28 @@ def rollout(params, arm, changes, seed, starts=None, donor=None,
     return out
 
 
+def fast_rewards(params, arm, changes, seed, task):
+    """`rollout(...)["reward"]` from the compiled core. Needs a C compiler."""
+    p = unpack(params)
+    P, S = len(p["leak"]), len(changes.step)
+    leak = leak_rates(p["leak"]) if arm in ("memory", "informed_memory") else np.ones_like(p["leak"])
+    weights = np.concatenate([p[k].reshape(P, -1) for k in ("direct", "readout", "encode")]
+                             + [leak], axis=1)
+    rng = np.random.default_rng(seed)
+    body = BodyBatch.from_config(MorphologyConfig(), S, rng)
+    env = BodyEnv(task.physics(episode_steps=HORIZON, fall_height_frac=FALL_HEIGHT), body, rng)
+    sense, pay = task.sensing, task.reward
+    dt = env.cfg.dt * env.cfg.substeps
+    setup = fastcore.Rollout(
+        S, P, HORIZON, env.cfg.substeps, sense.delay, arm.startswith("informed"),
+        sense.body_state, sense.joint_rates, Motors(sense, 1, dt).blend, sense.encoder_step,
+        FALL_HEIGHT, 2 * np.pi * CLOCK_HZ * .02, pay.forward_weight, pay.energy_weight,
+        pay.fall_penalty, pay.stay_up_bonus,
+        np.inf if pay.max_paid_dx is None else pay.max_paid_dx)
+    noise = Sensors(sense, np.arange(S), [seed, 1]).errors(HORIZON)
+    return fastcore.training_rewards(setup, env, weights, changes, noise)
+
+
 def train(arm, seed, generations=1000, pairs=32, starts=32, sigma=.05, lr=.05,
           task=DRAGGED):
     """Antithetic evolution strategies with rank weights and Adam.
@@ -233,8 +256,8 @@ def train(arm, seed, generations=1000, pairs=32, starts=32, sigma=.05, lr=.05,
         changes = Changes.sample(starts, rng)
         trial_seed = int(rng.integers(2**32))
         pop = theta + sigma * np.concatenate([noise, -noise])
-        score = rollout(pop, arm, changes, trial_seed, fast=fast,
-                        task=task)["reward"].mean(axis=1)
+        score = (fast_rewards(pop, arm, changes, trial_seed, task) if fast else
+                 rollout(pop, arm, changes, trial_seed, task=task)["reward"]).mean(axis=1)
         rank = np.argsort(np.argsort(score)) / (len(score) - 1) - .5
         grad = (rank[:pairs] - rank[pairs:]) @ noise / (pairs * sigma)
         m += .1 * (grad - m)

@@ -4,6 +4,8 @@ import pytest
 
 from proteus_body.env import BodyEnv, EnvConfig, Terrain, undamped
 from proteus_body.fastcore import FastBodyEnv, library
+from proteus_body.memory import (ALL_ARMS, DRAGGED, N_PARAMS, WALK, WALK_ONBOARD, Changes,
+                                 fast_rewards, initial_params, rollout)
 from proteus_body.morphology import BodyBatch, MorphologyConfig
 
 STATE = ("pos", "vel", "theta", "omega", "contact_left", "contact_right")
@@ -45,3 +47,31 @@ def test_compiled_step_matches_numpy_from_the_same_state(uneven, physics):
         knee = reference.theta[:, 2] - reference.theta[:, 1]
         limits += (knee < reference.body.knee_limit_lo).sum()
     assert contacts > 100 and limits > 10    # both branches were exercised
+
+
+@pytest.mark.skipif(library() is None, reason="needs a C compiler")
+@pytest.mark.parametrize("arm", ALL_ARMS)
+@pytest.mark.parametrize("task", [DRAGGED, WALK, WALK_ONBOARD], ids=["dragged", "walk", "onboard"])
+def test_compiled_training_trials_match_the_python_rollout(task, arm):
+    """Same poses, sensor errors, changes and controller give the same rewards."""
+    rng = np.random.default_rng(1)
+    params = initial_params(rng) + .05 * rng.standard_normal(N_PARAMS)
+    # Early changes, so they land before these untrained walkers fall.
+    changes = Changes.sample(45, rng)
+    changes.step[:] = rng.integers(0, 15, 45)
+    expected = rollout(params, arm, changes, 5, task=task)["reward"][0]
+    got = fast_rewards(params, arm, changes, 5, task)[0]
+    # A few trials part ways after contact amplifies float32 rounding.
+    assert np.median(np.abs(got - expected)) < 1e-3
+    assert (np.abs(got - expected) > .1).mean() < .1
+    assert np.ptp(expected) > .1
+
+
+@pytest.mark.skipif(library() is None, reason="needs a C compiler")
+def test_compiled_trials_keep_candidates_apart():
+    rng = np.random.default_rng(2)
+    params = initial_params(rng) + .1 * rng.standard_normal((3, N_PARAMS))
+    changes = Changes.sample(20, rng)
+    both = fast_rewards(params, "memory", changes, 5, WALK_ONBOARD)
+    for i in range(3):
+        np.testing.assert_array_equal(both[i], fast_rewards(params[i], "memory", changes, 5, WALK_ONBOARD)[0])

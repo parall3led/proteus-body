@@ -7,7 +7,14 @@
 #include <math.h>
 
 #define W 16
-#define LANES for (int i = 0; i < W; i++)
+/* Lanes never read each other, so say so: with this many arrays the compiler
+ * otherwise cannot rule out overlap and falls back to scalar code. */
+#ifdef __clang__
+#define INDEPENDENT _Pragma("clang loop vectorize(assume_safety)")
+#else
+#define INDEPENDENT _Pragma("GCC ivdep")
+#endif
+#define LANES INDEPENDENT for (int i = 0; i < W; i++)
 #define HALF_PI 1.57079632679489661923f
 
 typedef struct {
@@ -155,5 +162,133 @@ void proteus_substeps(int bodies, int substeps, const Params *p,
             }
             contact_left[b] = contact[0][i]; contact_right[b] = contact[1][i];
         }
+    }
+}
+
+/* ---- Whole training rollouts --------------------------------------------
+ * Mirrors memory.rollout with no terrain, shoves or donors, and returns only
+ * each trial's total reward. tests/test_fastcore.py compares the two. */
+
+#define OBS 16
+#define INPUTS 23        /* observation, clock (2), told change (5) */
+#define HIDDEN 6
+#define NOISE 8          /* tilt, gyro, four encoders, two foot switches */
+#define MAX_DELAY 16
+
+typedef struct {
+    int trials, candidates, horizon, substeps, delay, told, sees_body, sees_rates;
+    float motor_blend, encoder_step, fall_height, clock_rate;
+    float forward, effort, fall_penalty, bonus, max_paid_dx;
+} Rollout;
+
+static inline float squash(float x) {                              /* tanh */
+    return 1 - 2 / (1 + expf(2 * clampf(x, 15)));
+}
+
+/* Weights for one candidate: direct (4, INPUTS), readout (4, HIDDEN),
+ * encode (HIDDEN, INPUTS), leak rate (HIDDEN). */
+void proteus_rewards(const Rollout *r, const Params *p, const float *weights,
+                     const float *pos0, const float *theta0, const float *half0,
+                     const float *mass0, const float *inertia0, const float *cap0,
+                     const float *gravity, const float *friction, const float *hip_limit,
+                     const float *knee_lo, const float *knee_hi, const float *nominal,
+                     const int *change_step, const float *payload, const float *strength,
+                     const float *told, const float *noise, float *rewards) {
+    const int size = 4 * INPUTS + 4 * HIDDEN + HIDDEN * INPUTS + HIDDEN;
+    for (int c = 0; c < r->candidates; c++)
+    for (int first = 0; first < r->trials; first += W) {
+        const float *direct = weights + (long)c * size, *readout = direct + 4 * INPUTS;
+        const float *encode = readout + 4 * HIDDEN, *leak = encode + HIDDEN * INPUTS;
+        int row[W];
+        Lane x[5], y[5], vx[5], vy[5], th[5], om[5], h[5], m[5], in[5], cap[4];
+        Lane g, mu, hip, klo, khi, zero, floor_y, total, alive, contact[2];
+        Lane hidden[HIDDEN], motor[4], line[MAX_DELAY + 1][OBS];
+        LANES {
+            int b = row[i] = first + i < r->trials ? first + i : r->trials - 1;
+            for (int s = 0; s < 5; s++) {
+                x[s][i] = pos0[10*b + 2*s]; y[s][i] = pos0[10*b + 2*s + 1];
+                vx[s][i] = vy[s][i] = om[s][i] = 0;
+                th[s][i] = theta0[5*b + s]; h[s][i] = half0[5*b + s];
+                m[s][i] = mass0[5*b + s];   in[s][i] = inertia0[5*b + s];
+            }
+            for (int j = 0; j < 4; j++) { cap[j][i] = cap0[4*b + j]; motor[j][i] = 0; }
+            for (int k = 0; k < HIDDEN; k++) hidden[k][i] = 0;
+            g[i] = gravity[b]; mu[i] = friction[b]; hip[i] = hip_limit[b];
+            klo[i] = knee_lo[b]; khi[i] = knee_hi[b]; zero[i] = 0;
+            floor_y[i] = r->fall_height * nominal[b];
+            total[i] = 0; alive[i] = 1; contact[0][i] = contact[1][i] = 0;
+        }
+        for (int t = 0; t < r->horizon; t++) {
+            /* Measure, then read what was measured `delay` commands ago. */
+            Lane *now = line[t % (r->delay + 1)];
+            LANES {
+                const float *e = noise + NOISE * ((long)t * r->trials + row[i]);
+                now[0][i] = r->sees_body ? y[0][i] - p->ground_y : .6f;
+                now[1][i] = th[0][i] + e[0];
+                now[2][i] = om[0][i] + e[1];
+                now[3][i] = r->sees_body ? vx[0][i] : 0;
+                now[4][i] = r->sees_body ? vy[0][i] : 0;
+                for (int j = 0; j < 4; j++) {
+                    int a = PARENT[j], b = CHILD[j];
+                    float angle = th[b][i] - th[a][i] + e[2 + j];
+                    if (r->encoder_step > 0)
+                        angle = rintf(angle / r->encoder_step) * r->encoder_step;
+                    now[5 + j][i] = angle;
+                    now[9 + j][i] = r->sees_rates ? om[b][i] - om[a][i] : 0;
+                }
+                for (int f = 0; f < 2; f++)
+                    now[13 + f][i] = e[6 + f] > 0 ? 1 - contact[f][i] : contact[f][i];
+                now[15][i] = 1;
+            }
+            Lane *seen = t < r->delay ? line[0] : line[(t + 1) % (r->delay + 1)];
+            Lane u[INPUTS], act[4];
+            float phase = r->clock_rate * t, sine = sinf(phase), cosine = cosf(phase);
+            LANES {
+                for (int k = 0; k < OBS; k++) u[k][i] = seen[k][i];
+                u[0][i] = 5 * (u[0][i] - .6f);
+                u[5][i] += HALF_PI; u[7][i] += HALF_PI;
+                u[2][i] /= 10;
+                for (int k = 9; k < 13; k++) u[k][i] /= 20;
+                u[OBS][i] = sine; u[OBS + 1][i] = cosine;
+                int b = row[i], changed = r->told && t >= change_step[b];
+                for (int k = 0; k < 5; k++) u[OBS + 2 + k][i] = changed ? told[5*b + k] : 0;
+                if (t == change_step[b]) {
+                    m[0][i] *= payload[b]; in[0][i] *= payload[b];
+                    for (int j = 0; j < 4; j++) cap[j][i] *= strength[4*b + j];
+                }
+            }
+            for (int k = 0; k < HIDDEN; k++) {
+                Lane sum = {0};
+                for (int n = 0; n < INPUTS; n++) LANES sum[i] += encode[k*INPUTS + n] * u[n][i];
+                LANES hidden[k][i] += leak[k] * (squash(sum[i]) - hidden[k][i]);
+            }
+            Lane effort = {0}, before;
+            for (int j = 0; j < 4; j++) {
+                Lane sum = {0};
+                for (int n = 0; n < INPUTS; n++) LANES sum[i] += direct[j*INPUTS + n] * u[n][i];
+                for (int k = 0; k < HIDDEN; k++) LANES sum[i] += readout[j*HIDDEN + k] * hidden[k][i];
+                LANES {
+                    motor[j][i] += r->motor_blend * (squash(sum[i]) * cap[j][i] - motor[j][i]);
+                    act[j][i] = clampf(motor[j][i], cap[j][i]);
+                    float share = act[j][i] / fmaxf(cap[j][i], 1e-6f);
+                    effort[i] += share * share;
+                }
+            }
+            LANES before[i] = x[0][i];
+            step_block(r->substeps, p, x, y, vx, vy, th, om, h, m, in, g, mu, act, cap,
+                       hip, klo, khi, zero, zero, zero, zero, contact);
+            float living = 0;
+            LANES {
+                float dx = x[0][i] - before[i], paid = dx < r->max_paid_dx ? dx : r->max_paid_dx;
+                float fell = y[0][i] - p->ground_y < floor_y[i];
+                total[i] += alive[i] * (r->forward * paid - r->effort * effort[i] + r->bonus
+                                        - fell * r->fall_penalty);
+                alive[i] *= 1 - fell;
+                living += alive[i];
+            }
+            if (living == 0) break;
+        }
+        for (int i = 0; i < W && first + i < r->trials; i++)
+            rewards[(long)c * r->trials + first + i] = total[i];
     }
 }

@@ -62,6 +62,22 @@ class Sensors:
     def _normal(self, width):
         return self.rng.standard_normal((self.streams, width))[self.row]
 
+    def errors(self, readings: int) -> np.ndarray:
+        """The next `readings` errors as (readings, B, 8), for the compiled rollout.
+
+        Columns: tilt, gyro, four encoders, then 1 where a foot switch is wrong.
+        Draws the same random numbers in the same order as `read`.
+        """
+        cfg, out = self.cfg, np.zeros((readings, len(self.row), 8), np.float32)
+        if cfg == IDEAL:
+            return out
+        for e in out:
+            e[:, :1] = self.tilt_bias + cfg.tilt_noise * self._normal(1)
+            e[:, 1:2] = self.gyro_bias + cfg.gyro_noise * self._normal(1)
+            e[:, 2:6] = cfg.encoder_noise * self._normal(len(ANGLES))
+            e[:, 6:] = self.rng.random((self.streams, len(FEET)))[self.row] < cfg.contact_error
+        return out
+
     def read(self, obs: np.ndarray) -> np.ndarray:
         """Take one measurement of the (B, OBS_DIM) truth and return the delayed one."""
         cfg = self.cfg
