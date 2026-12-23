@@ -43,6 +43,10 @@ from .memory import (ALL_ARMS, ARMS, DRAGGED, WALK, WALK_ONBOARD, Changes, HORIZ
 STUDIES = {"dragged": (DRAGGED, ARMS, Path("results/memory")),
            "walk": (WALK, ARMS, Path("results/walk")),
            "onboard": (WALK_ONBOARD, ALL_ARMS, Path("results/onboard"))}
+# At 0.05 most controllers settled into sprinting until they fell, whatever their
+# arm. 0.02 was chosen on seeds 100 to 103, which are not study seeds, by how many
+# runs of both arms learned to walk.
+LEARNING_RATE = {"dragged": .05, "walk": .02, "onboard": .02}
 STARTS = 256
 STEP = HORIZON // 2
 PAYLOAD, STRENGTH = 2., .3
@@ -164,7 +168,7 @@ def job(work):
         with np.load(path) as saved:
             if len(saved["curve"]) == generations:
                 return f"{path} already trained"
-    params, curve = train(arm, seed, generations, task=task)
+    params, curve = train(arm, seed, generations, lr=LEARNING_RATE[study], task=task)
     np.savez_compressed(path, params=params, curve=curve)
     return f"{path} {np.mean(curve[-50:]):.3f}"
 
