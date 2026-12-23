@@ -47,6 +47,19 @@ from .morphology import BodyBatch, N_SEGMENTS, N_JOINTS
 
 
 @dataclass
+class Terrain:
+    """Ground that is flat up to `start`, then climbs and undulates.
+
+    Each field is a number or a (B,) array. The flat stretch keeps the starting
+    pose valid. Bumps rise from the slope line and meet it smoothly.
+    """
+    slope: float = 0.0          # rise over run; negative is downhill
+    bump: float = 0.0           # m, crest to trough
+    bump_length: float = 0.35   # m, crest to crest
+    start: float = 0.3          # m, just ahead of the front foot
+
+
+@dataclass
 class EnvConfig:
     """Physics + episode knobs."""
     gravity: float = 9.8
@@ -64,6 +77,7 @@ class EnvConfig:
     max_omega: float = 40.0
     episode_steps: int = 400        # env.step() calls (not substeps)
     fall_height_frac: float = 0.35  # torso below this frac of nominal -> fall
+    terrain: Terrain | None = None  # None is level ground at ground_y
 
 
 # Hip attachment offsets on the torso, expressed as a signed fraction of
@@ -339,25 +353,48 @@ class BodyEnv:
             # Velocity at foot point.
             vfx = self.vel[:, seg, 0] + (-oy) * self.omega[:, seg]
             vfy = self.vel[:, seg, 1] + ( ox) * self.omega[:, seg]
-            pen = cfg.ground_y - fy_pos  # positive -> penetrating
+            ground, grade = self.ground(fx_pos)
+            # Contact frame: normal (-grade, 1), tangent (1, grade), unit length.
+            unit = 1 / np.sqrt(1 + grade * grade)
+            nx, ny = -grade * unit, unit
+            pen = (ground - fy_pos) * unit  # positive -> penetrating
+            v_normal = vfx * nx + vfy * ny
+            v_slip = vfx * ny - vfy * nx
             in_contact = pen > 0.0
             if ci == 0:
                 self.contact_left[:] = in_contact.astype(np.float32)
             else:
                 self.contact_right[:] = in_contact.astype(np.float32)
-            # Normal force (upward).
+            # Normal force (out of the ground).
             fn = np.where(in_contact,
-                          cfg.ground_stiffness * pen - cfg.ground_damping * vfy,
+                          cfg.ground_stiffness * pen - cfg.ground_damping * v_normal,
                           0.0)
             fn = np.maximum(fn, 0.0)
-            # Friction force (horizontal), bounded by mu * |fn|, opposes vfx.
+            # Friction force (along the ground), bounded by mu * |fn|, opposes slip.
             max_fric = cfg.friction * fn
             # Use a tanh limiter for smoothness (avoids on/off chatter).
-            fric = -np.tanh(vfx * 3.0) * max_fric
+            fric = -np.tanh(v_slip * 3.0) * max_fric
             # Apply to segment.
-            forces[:, seg, 0] += fric
-            forces[:, seg, 1] += fn
-            moments[:, seg] += ox * fn - oy * fric
+            push_x = fric * ny + fn * nx
+            push_y = fn * ny - fric * nx
+            forces[:, seg, 0] += push_x
+            forces[:, seg, 1] += push_y
+            moments[:, seg] += ox * push_y - oy * push_x
+
+    def ground(self, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Ground height and grade (dy/dx) under each body's x, shape (B,)."""
+        base, land = self.cfg.ground_y, self.cfg.terrain
+        if land is None:
+            return np.full_like(x, base), np.zeros_like(x)
+        start, wave = np.asarray(land.start), 2 * np.pi / np.asarray(land.bump_length)
+        along = np.maximum(x - start, 0)
+        height = base + land.slope * along + land.bump * (1 - np.cos(wave * along)) / 2
+        grade = np.where(x > start, land.slope + land.bump * wave * np.sin(wave * along) / 2, 0)
+        return height.astype(np.float32), grade.astype(np.float32)
+
+    def shove(self, impulse) -> None:
+        """Hit the torso with a horizontal impulse in N s; positive is forward."""
+        self.vel[:, 0, 0] += np.asarray(impulse, np.float32) / self.body.torso_mass
 
     def step(self, torques: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
         """One env step. `torques` is (B, N_JOINTS). Returns (obs, reward, done, info)."""
@@ -424,7 +461,8 @@ class BodyEnv:
         return np.stack([top, bot], axis=-2)  # (B, S, 2, 2)
 
     def torso_height(self) -> np.ndarray:
-        return self.pos[:, 0, 1].copy()
+        """Torso centre above the ground directly below it."""
+        return self.pos[:, 0, 1] - self.ground(self.pos[:, 0, 0])[0]
 
     def dx_from_start(self) -> np.ndarray:
         return self.pos[:, 0, 0] - self.initial_x

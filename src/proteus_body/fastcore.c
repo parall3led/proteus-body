@@ -40,7 +40,7 @@ static inline void sincos_poly(float a, float *sine, float *cosine) {
 static void step_block(int substeps, const Params *p, Lane x[5], Lane y[5], Lane vx[5],
                        Lane vy[5], Lane th[5], Lane om[5], Lane h[5], Lane m[5], Lane in[5],
                        Lane g, Lane mu, Lane tq[4], Lane hip, Lane klo, Lane khi,
-                       Lane contact[2]) {
+                       Lane slope, Lane bump, Lane wave, Lane edge, Lane contact[2]) {
     for (int n = 0; n < substeps; n++) {
         Lane fx[5], fy[5], mz[5], ox[5], oy[5];
         for (int s = 0; s < 5; s++) LANES {
@@ -74,16 +74,25 @@ static void step_block(int substeps, const Params *p, Lane x[5], Lane y[5], Lane
         for (int side = 0; side < 2; side++) {
             int s = 2 + 2 * side;
             LANES {
-                float pen = p->ground_y - y[s][i] - oy[s][i];
-                float slip = vx[s][i] - oy[s][i] * om[s][i];
-                float sink = vy[s][i] + ox[s][i] * om[s][i];
+                float ahead = x[s][i] + ox[s][i] - edge[i], sine, cosine;
+                float along = ahead > 0 ? ahead : 0;
+                sincos_poly(wave[i] * along, &sine, &cosine);
+                float ground = p->ground_y + slope[i] * along + bump[i] * (1 - cosine) / 2;
+                float grade = ahead > 0 ? slope[i] + bump[i] * wave[i] * sine / 2 : 0;
+                float ny = 1 / sqrtf(1 + grade * grade), nx = -grade * ny;
+                float pen = (ground - y[s][i] - oy[s][i]) * ny;
+                float foot_vx = vx[s][i] - oy[s][i] * om[s][i];
+                float foot_vy = vy[s][i] + ox[s][i] * om[s][i];
+                float slip = foot_vx * ny - foot_vy * nx;
+                float sink = foot_vx * nx + foot_vy * ny;
                 float push = p->ground_k * pen - p->ground_c * sink;
                 float normal = (pen > 0) & (push > 0) ? push : 0;
                 float grip = 1 - 2 / (1 + expf(6 * clampf(slip, 5)));   /* tanh(3 slip) */
                 float drag = -grip * mu[i] * normal;
                 contact[side][i] = pen > 0;
-                fx[s][i] += drag; fy[s][i] += normal;
-                mz[s][i] += ox[s][i] * normal - oy[s][i] * drag;
+                float px = drag * ny + normal * nx, py = normal * ny - drag * nx;
+                fx[s][i] += px; fy[s][i] += py;
+                mz[s][i] += ox[s][i] * py - oy[s][i] * px;
             }
         }
         for (int s = 0; s < 5; s++) LANES {
@@ -102,10 +111,12 @@ void proteus_substeps(int bodies, int substeps, const Params *p,
                       const float *half, const float *mass, const float *inertia,
                       const float *gravity, const float *friction, const float *torque,
                       const float *hip_limit, const float *knee_lo, const float *knee_hi,
+                      const float *slopes, const float *bumps, const float *waves,
+                      const float *edges,
                       float *contact_left, float *contact_right) {
     for (int start = 0; start < bodies; start += W) {
         Lane x[5], y[5], vx[5], vy[5], th[5], om[5], h[5], m[5], in[5];
-        Lane g, mu, tq[4], hip, klo, khi, contact[2];
+        Lane g, mu, tq[4], hip, klo, khi, slope, bump, wave, edge, contact[2];
         LANES {
             int b = start + i < bodies ? start + i : bodies - 1;   /* pad the last block */
             for (int s = 0; s < 5; s++) {
@@ -118,8 +129,10 @@ void proteus_substeps(int bodies, int substeps, const Params *p,
             for (int j = 0; j < 4; j++) tq[j][i] = torque[4*b + j];
             g[i] = gravity[b]; mu[i] = friction[b];
             hip[i] = hip_limit[b]; klo[i] = knee_lo[b]; khi[i] = knee_hi[b];
+            slope[i] = slopes[b]; bump[i] = bumps[b]; wave[i] = waves[b]; edge[i] = edges[b];
         }
-        step_block(substeps, p, x, y, vx, vy, th, om, h, m, in, g, mu, tq, hip, klo, khi, contact);
+        step_block(substeps, p, x, y, vx, vy, th, om, h, m, in, g, mu, tq, hip, klo, khi,
+                   slope, bump, wave, edge, contact);
         for (int i = 0; i < W && start + i < bodies; i++) {
             int b = start + i;
             for (int s = 0; s < 5; s++) {

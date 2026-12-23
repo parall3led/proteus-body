@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from proteus_body.env import BodyEnv, EnvConfig
+from proteus_body.env import BodyEnv, EnvConfig, Terrain
 from proteus_body.fastcore import FastBodyEnv, library
 from proteus_body.morphology import BodyBatch, MorphologyConfig
 
@@ -10,14 +10,17 @@ STATE = ("pos", "vel", "theta", "omega", "contact_left", "contact_right")
 
 
 @pytest.mark.skipif(library() is None, reason="needs a C compiler")
-def test_compiled_step_matches_numpy_from_the_same_state():
+@pytest.mark.parametrize("uneven", [False, True])
+def test_compiled_step_matches_numpy_from_the_same_state(uneven):
     """Compare single steps: contact makes long rollouts diverge from rounding alone."""
     B, envs = 61, []     # not a multiple of the lane width
     for kind in (BodyEnv, FastBodyEnv):
         rng = np.random.default_rng(3)
         body = BodyBatch.from_config(
             MorphologyConfig(rand_length=.1, rand_mass=.2, rand_strength=.2), B, rng)
-        cfg = EnvConfig(gravity=rng.uniform(8, 11, B).astype(np.float32),
+        land = Terrain(slope=rng.uniform(-.3, .3, B), bump=rng.uniform(0, .05, B),
+                       start=rng.uniform(-.5, .3, B)) if uneven else None
+        cfg = EnvConfig(terrain=land, gravity=rng.uniform(8, 11, B).astype(np.float32),
                         friction=rng.uniform(.5, 1.3, B).astype(np.float32))
         envs.append(kind(cfg, body, rng))
     reference, fast = envs
