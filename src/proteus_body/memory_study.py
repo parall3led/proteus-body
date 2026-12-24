@@ -43,6 +43,10 @@ from .memory import (ALL_ARMS, ARMS, DRAGGED, WALK, WALK_ONBOARD, Changes, HORIZ
 STUDIES = {"dragged": (DRAGGED, ARMS, Path("results/memory")),
            "walk": (WALK, ARMS, Path("results/walk")),
            "onboard": (WALK_ONBOARD, ALL_ARMS, Path("results/onboard"))}
+# At 0.05 most controllers settled into sprinting until they fell, whatever their
+# arm. 0.02 was chosen on seeds 100 to 103, which are not study seeds, by how many
+# runs of both arms learned to walk.
+LEARNING_RATE = {"dragged": .05, "walk": .02, "onboard": .02}
 STARTS = 256
 STEP = HORIZON // 2
 PAYLOAD, STRENGTH = 2., .3
@@ -155,6 +159,57 @@ def plot(scores, output):
     fig.savefig(output, dpi=140)
 
 
+QUESTIONS = [("knowing_the_change", "Being told the change\n(no memory)"),
+             ("knowing_when_it_has_memory", "Being told the change\n(with memory)"),
+             ("memory_after_change", "Memory, body changed"),
+             ("memory_without_change", "Memory, body unchanged"),
+             ("stored_change_matters", "What memory stored\nabout the change")]
+
+
+def plot_answers(scores, results, output):
+    """Falls by controller, then each planned comparison with its interval."""
+    from matplotlib.figure import Figure
+    from matplotlib.ticker import PercentFormatter
+    ink, teal, orange, paper = "#193346", "#00897b", "#cf5526", "#f6f8f5"
+    names = dict(memoryless="No\nmemory", memory="Memory", informed="Told, no\nmemory",
+                 informed_memory="Told, with\nmemory")
+    fig = Figure(figsize=(11, 4.4), layout="constrained", facecolor=paper)
+    left, right = fig.subplots(1, 2)
+    arms = [a for a in ("memoryless", "memory", "informed", "informed_memory") if a in scores]
+    for i, arm in enumerate(arms):
+        falls = np.array([np.mean([s["own"][c]["fell"] for c in CONDITIONS[1:]])
+                          for s in scores[arm]])
+        color = teal if arm.startswith("informed") else orange
+        spread = np.linspace(-.12, .12, len(falls))
+        left.plot(i + spread, falls, "o", ms=7, color=color, mec=paper, mew=1)
+        left.hlines(falls.mean(), i - .22, i + .22, color=ink, lw=2)
+        left.annotate(f"{falls.mean():.0%}", (i + .25, falls.mean()), va="center", color=ink)
+    left.set_xticks(range(len(arms)), [names[a] for a in arms])
+    left.set_xlim(-.4, len(arms) - .4)
+    left.set_ylim(-.03, 1.03)
+    left.yaxis.set_major_formatter(PercentFormatter(1))
+    left.set_title("Fell in trials where the body changed", loc="left", color=ink, weight="bold")
+    left.grid(axis="y", alpha=.25)
+    rows = [(key, label) for key, label in QUESTIONS if key in results]
+    for y, (key, _) in enumerate(reversed(rows)):
+        value = results[key]
+        right.plot(value["seeds"], np.full(len(value["seeds"]), y - .2), "|", color=ink, alpha=.35)
+        right.hlines(y, value["low"], value["high"], color=ink, lw=2)
+        right.plot(value["mean"], y, "o", ms=8, color=ink, mec=paper)
+    right.axvline(0, color=ink, lw=1, ls=":")
+    right.set_yticks(range(len(rows)), [label for _, label in reversed(rows)])
+    right.set_ylim(-.6, len(rows) - .4)
+    right.set_title("Reward gained after the change, 95% interval", loc="left", color=ink,
+                    weight="bold")
+    right.grid(axis="x", alpha=.25)
+    for ax in (left, right):
+        ax.set_facecolor(paper)
+        ax.set_axisbelow(True)
+        ax.spines[:].set_visible(False)
+        ax.tick_params(length=0, labelcolor=ink)
+    fig.savefig(output, dpi=130)
+
+
 def job(work):
     """Train one controller, or keep the finished one from an interrupted run."""
     study, arm, seed, generations = work
@@ -164,7 +219,7 @@ def job(work):
         with np.load(path) as saved:
             if len(saved["curve"]) == generations:
                 return f"{path} already trained"
-    params, curve = train(arm, seed, generations, task=task)
+    params, curve = train(arm, seed, generations, lr=LEARNING_RATE[study], task=task)
     np.savez_compressed(path, params=params, curve=curve)
     return f"{path} {np.mean(curve[-50:]):.3f}"
 
@@ -204,4 +259,6 @@ if __name__ == "__main__":
         (out / "scores.json").write_text(json.dumps(data, indent=2) + "\n")
         if args.study == "dragged":
             plot(scores, out / "memory.png")
+        else:
+            plot_answers(scores, data["contrasts"]["post_reward"], out / "answers.png")
         print(json.dumps(data["contrasts"]["post_reward"], indent=2))

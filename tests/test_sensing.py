@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -70,3 +72,12 @@ def test_limited_sensing_reaches_the_controller():
                              for s in (IDEAL, ONBOARD, ONBOARD))
     assert (ideal != onboard).any()
     np.testing.assert_array_equal(onboard, again)
+
+
+def test_batched_errors_repeat_the_ones_read_applies():
+    zero = np.zeros((5, 16), np.float32)
+    cfg = replace(ONBOARD, delay=0, encoder_step=0.)
+    batched = Sensors(cfg, np.arange(5), 9).errors(20)
+    reader = Sensors(cfg, np.arange(5), 9)
+    for errors in batched:
+        np.testing.assert_allclose(reader.read(zero)[:, TILT + GYRO + ANGLES + FEET], errors, atol=1e-7)
