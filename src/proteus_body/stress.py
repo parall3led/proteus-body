@@ -117,7 +117,7 @@ if __name__ == "__main__":
                           for seed in args.seeds] for sweep in SWEEPS} for arm in ARMS}
     OUT.mkdir(parents=True, exist_ok=True)
     data = dict(seeds=args.seeds, starts=STARTS, levels={k: v[0] for k, v in SWEEPS.items()},
-                fewer_falls_with_memory=summarize(runs), runs=runs)
+                extra_falls_with_memory=summarize(runs), runs=runs)
     (OUT / "stress.json").write_text(json.dumps(data, indent=2) + "\n")
     plot(runs, OUT / "stress.png")
-    print(json.dumps(data["fewer_falls_with_memory"], indent=2))
+    print(json.dumps(data["extra_falls_with_memory"], indent=2))

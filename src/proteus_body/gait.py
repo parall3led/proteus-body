@@ -1,6 +1,6 @@
 """Film controllers from the memory studies on one matched trial.
 
-    python -m proteus_body.gait --study onboard --seed 0 --arms memoryless memory
+    python -m proteus_body.gait --panels walk:memoryless onboard:memoryless onboard:informed
 
 Every panel starts from the same pose, gets the same sensor errors and meets the
 same change at the same moment. The film runs at half speed.
@@ -15,8 +15,9 @@ import numpy as np
 from .memory import HORIZON, N_JOINTS, Changes, rollout
 from .memory_study import PAYLOAD, STEP, STRENGTH, STUDIES
 
-NAMES = dict(memoryless="No memory", memory="Memory", informed="Told the change",
-             informed_memory="Memory and told")
+SENSING = dict(walk="Perfect sensing", onboard="Onboard sensors")
+NAMES = dict(memoryless="no memory", memory="memory", informed="told the change",
+             informed_memory="memory, told the change")
 INK, PAPER, NEAR, FAR, HOT = "#193346", "#f6f8f5", "#00897b", "#8aa3ae", "#cf5526"
 
 
@@ -79,16 +80,18 @@ def film(runs, change, output, stride=2):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--study", choices=["walk", "onboard"], default="onboard")
-    parser.add_argument("--arms", nargs="+", choices=list(NAMES), default=["memoryless", "memory"])
+    parser.add_argument("--panels", nargs="+", metavar="STUDY:ARM",
+                        default=["walk:memoryless", "onboard:memoryless", "onboard:informed"])
     parser.add_argument("--seed", type=int, default=0, help="training seed")
     parser.add_argument("--trial", type=int, default=0, help="starting pose, and which joint weakens")
     parser.add_argument("--change", choices=["unchanged", "payload", "weak_joint"], default="payload")
-    parser.add_argument("--output", type=Path)
+    parser.add_argument("--output", type=Path, default=Path("results/onboard/replay.gif"))
     args = parser.parse_args()
-    task, _, folder = STUDIES[args.study]
-    runs = [(NAMES[arm], *record(np.load(folder / f"{arm}-{args.seed}.npz")["params"], arm, task,
-                                 args.change, args.trial)) for arm in args.arms]
-    output = args.output or folder / f"{args.change}.gif"
-    film(runs, args.change, output)
-    print(output, {title: fell for title, _, _, fell in runs})
+    runs = []
+    for study, arm in (panel.split(":") for panel in args.panels):
+        task, _, folder = STUDIES[study]
+        params = np.load(folder / f"{arm}-{args.seed}.npz")["params"]
+        runs.append((f"{SENSING[study]}, {NAMES[arm]}",
+                     *record(params, arm, task, args.change, args.trial)))
+    film(runs, args.change, args.output)
+    print(args.output, {title: fell for title, _, _, fell in runs})
